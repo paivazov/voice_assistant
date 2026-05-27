@@ -1,0 +1,8 @@
+# DigitalOcean GPU Droplet — gateway service dependencies
+# Install: pip install -r requirements.txt
+
+fastapi>=0.115
+uvicorn[standard]>=0.30
+httpx>=0.27
+faster-whisper>=1.2.1
+python-multipart>=0.0.9
