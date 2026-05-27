@@ -45,12 +45,12 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 
-_API_TOKEN   = os.environ.get("API_TOKEN", "")
+_API_TOKEN   = os.environ.get("API_TOKEN", "token")
 _LLM_MODEL   = os.environ.get("LLM_MODEL", "aya-expanse:8b")
 _STT_LANG    = os.environ.get("STT_LANG", "uk")
 _OLLAMA_URL  = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")
-_WHISPER_DEVICE    = os.environ.get("WHISPER_DEVICE", "cuda")
-_WHISPER_COMPUTE   = os.environ.get("WHISPER_COMPUTE", "int8_float16")
+_WHISPER_DEVICE    = os.environ.get("WHISPER_DEVICE", "cpu")
+_WHISPER_COMPUTE   = os.environ.get("WHISPER_COMPUTE", "int8")
 _WHISPER_MODEL     = os.environ.get("WHISPER_MODEL", "large-v3")
 
 if not _API_TOKEN:
@@ -75,7 +75,7 @@ async def lifespan(app: FastAPI):  # noqa: ANN001
     _whisper = WhisperModel(_WHISPER_MODEL, device=_WHISPER_DEVICE, compute_type=_WHISPER_COMPUTE)
     log.info("Whisper ready in %.1f s.", time.monotonic() - t0)
 
-    _http_client = httpx.AsyncClient(timeout=httpx.Timeout(connect=5.0, read=None))
+    _http_client = httpx.AsyncClient(timeout=httpx.Timeout(25.0, connect=60.0))
     log.info("HTTP client ready; Ollama URL = %s", _OLLAMA_URL)
 
     yield  # ← application runs
@@ -177,7 +177,7 @@ async def chat(
             "POST",
             f"{_OLLAMA_URL}/api/chat",
             json={"model": _LLM_MODEL, "messages": messages, "stream": True},
-            timeout=httpx.Timeout(connect=5.0, read=None),
+            timeout=httpx.Timeout(25.0, connect=60.0),
         ) as response:
             response.raise_for_status()
             async for line in response.aiter_lines():
