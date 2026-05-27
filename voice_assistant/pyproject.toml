@@ -2,7 +2,7 @@
 name = "voice-assistant"
 version = "0.2.0"
 description = "Local voice assistant: mic → cloud STT → streaming LLM → local Piper TTS"
-readme = "README.md"
+readme = "../README.md"
 requires-python = ">=3.13"
 
 # ── Pi client dependencies ────────────────────────────────────────────────────
