@@ -157,6 +157,14 @@ class Settings(BaseSettings):
         gt=0,
         description="Trim the conversation history once its total char count exceeds this.",
     )
+    system_prompt: str = Field(
+        default="",
+        description=(
+            "System prompt sent as the first message (role=system) to the LLM. "
+            "Persists across the whole conversation and is never trimmed. "
+            "Leave empty to use the model's built-in defaults."
+        ),
+    )
 
 
 # Singleton — import this everywhere instead of instantiating Settings yourself.

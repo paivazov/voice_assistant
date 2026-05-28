@@ -108,8 +108,11 @@ def _synthesise_and_enqueue(text: str, tts: "TextToSpeech", player: "PlaybackQue
 class ConversationState:
     """Bounded conversation history (trims oldest turns by char count)."""
 
-    def __init__(self, max_chars: int = 8_000) -> None:
-        self._messages: list[dict] = []
+    def __init__(self, max_chars: int = 8_000, system_prompt: str = "") -> None:
+        self._has_system = bool(system_prompt)
+        self._messages: list[dict] = (
+            [{"role": "system", "content": system_prompt}] if self._has_system else []
+        )
         self._max_chars = max_chars
 
     def add(self, role: str, content: str) -> None:
@@ -118,12 +121,13 @@ class ConversationState:
 
     def _trim(self) -> None:
         """Drop the oldest turn (user+assistant pair) when over budget."""
-        while len(self._messages) > 2:
+        min_len = 2 + int(self._has_system)  # protect system message at index 0
+        first_trimmable = int(self._has_system)
+        while len(self._messages) > min_len:
             total = sum(len(m["content"]) for m in self._messages)
             if total <= self._max_chars:
                 break
-            # Remove the oldest message to free space
-            removed = self._messages.pop(0)
+            removed = self._messages.pop(first_trimmable)
             log.debug("History trimmed: dropped '%s' message (%d chars).",
                       removed["role"], len(removed["content"]))
 
@@ -163,7 +167,7 @@ class Assistant:
         self._llm      = llm
         self._tts      = tts
         self._player   = player
-        self._conv     = ConversationState(settings.history_max_chars)
+        self._conv     = ConversationState(settings.history_max_chars, settings.system_prompt)
         self._state    = State.IDLE
 
         # Set by a Ctrl+C in the SPEAKING phase to stop the current reply
