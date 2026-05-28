@@ -104,6 +104,32 @@ class AudioRecorder:
 
     # ── Recording ─────────────────────────────────────────────────────────────
 
+    def _drain_buffer(self) -> None:
+        """
+        Discard audio that accumulated in PortAudio's ring buffer while we
+        weren't actively listening (e.g. during LLM streaming + TTS playback).
+
+        Without this, the next ``record_once()`` call reads stale data at
+        memory speed, blasts through ``max_utterance_s``, and hands Whisper
+        a buffer of garbage — which it dutifully hallucinates into text.
+        """
+        try:
+            available = self._stream.get_read_available()
+        except Exception as exc:
+            log.debug("get_read_available() failed (%s); skipping drain.", exc)
+            return
+        dropped = 0
+        while available >= settings.chunk:
+            self._stream.read(settings.chunk, exception_on_overflow=False)
+            dropped += settings.chunk
+            available -= settings.chunk
+        if dropped:
+            log.debug(
+                "Drained %d stale samples (%.2f s) from mic buffer.",
+                dropped,
+                dropped / settings.rate,
+            )
+
     def record_once(self) -> str:
         """
         Block until the user speaks and then falls silent.
@@ -112,8 +138,16 @@ class AudioRecorder:
         * VAD reports non-speech for ``silence_hangover_ms`` consecutive ms, OR
         * total recorded audio exceeds ``max_utterance_s`` seconds.
 
+        If ``settings.record_seconds > 0`` the VAD is bypassed and a fixed
+        window of that many seconds is captured instead.
+
         Returns the path to the written WAV file.
         """
+        self._drain_buffer()
+
+        if settings.record_seconds > 0:
+            return self._record_with_vcad_bypass(settings.record_seconds)
+
         frame_duration_s = settings.chunk / settings.rate
         hangover_frames = max(
             1,
@@ -159,6 +193,19 @@ class AudioRecorder:
             duration = len(frames) * frame_duration_s
             log.info("Recorded %.2f s of audio.", duration)
 
+        self._write_wav(frames)
+        return self._filename
+
+    def _record_with_vcad_bypass(self, duration_s: float) -> str:
+        """Record a fixed ``duration_s`` window without consulting the VAD."""
+        frame_duration_s = settings.chunk / settings.rate
+        n_frames = max(1, int(duration_s / frame_duration_s))
+        log.info("Listening for %.1f s (fixed window, VAD disabled)…", duration_s)
+        frames: list[bytes] = [
+            self._stream.read(settings.chunk, exception_on_overflow=False)
+            for _ in range(n_frames)
+        ]
+        log.info("Recorded %.2f s of audio.", n_frames * frame_duration_s)
         self._write_wav(frames)
         return self._filename
 

@@ -127,6 +127,14 @@ class Settings(BaseSettings):
         gt=0,
         description="Hard cap on utterance duration (seconds).",
     )
+    record_seconds: float = Field(
+        default=0.0,
+        ge=0,
+        description=(
+            "If > 0, bypass VAD and record a fixed window of this many seconds. "
+            "Useful as an MVP fallback when VAD misbehaves (noisy mic, etc.)."
+        ),
+    )
 
     # ── Audio stream ─────────────────────────────────────────────────────────
     rate: int = Field(
