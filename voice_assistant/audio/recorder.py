@@ -5,8 +5,14 @@ hangover timer and a hard max-duration cap.
 
 Design decisions
 ----------------
-* Stream opened in ``__init__``; closed in ``close()`` / ``__exit__``.
-  This removes the PyAudio init overhead that was present on every turn.
+* PyAudio instance opened in ``__init__``; terminated in ``close()`` / ``__exit__``.
+* Input stream is opened lazily per ``record_once()`` call and closed when the
+  recording ends.  This guarantees a fresh ring buffer on every turn — when the
+  stream is left open during LLM streaming + TTS playback, PortAudio
+  accumulates ~10–15 s of stale audio that the next call would otherwise
+  consume at memory speed, blowing past ``max_utterance_s`` instantly and
+  feeding Whisper a buffer of garbage (the source of the "Дякую за перегляд"
+  hallucinations).
 * Ambient calibration on startup: records ~1 s of silence, computes the RMS
   floor, and logs it for diagnostic purposes.  (Does not yet auto-tune the
   threshold — that would feed into a future adaptive RmsVad option.)
@@ -70,6 +76,26 @@ class AudioRecorder:
         self._filename = filename
 
         self._pa = pyaudio.PyAudio()
+        self._stream: pyaudio.Stream | None = None
+        log.info(
+            "Audio configured — rate=%d Hz, chunk=%d samples (%.0f ms). "
+            "Input stream opens lazily per turn.",
+            settings.rate,
+            settings.chunk,
+            settings.chunk / settings.rate * 1000,
+        )
+        # One-shot calibration with a temporary stream so we don't hold the mic.
+        self._open_stream()
+        try:
+            self._calibrate()
+        finally:
+            self._close_stream()
+
+    # ── Stream lifecycle ──────────────────────────────────────────────────────
+
+    def _open_stream(self) -> None:
+        if self._stream is not None:
+            return
         self._stream = self._pa.open(
             format=pyaudio.paInt16,
             channels=settings.channels,
@@ -77,13 +103,17 @@ class AudioRecorder:
             input=True,
             frames_per_buffer=settings.chunk,
         )
-        log.info(
-            "Audio stream opened — rate=%d Hz, chunk=%d samples (%.0f ms).",
-            settings.rate,
-            settings.chunk,
-            settings.chunk / settings.rate * 1000,
-        )
-        self._calibrate()
+
+    def _close_stream(self) -> None:
+        if self._stream is None:
+            return
+        try:
+            self._stream.stop_stream()
+            self._stream.close()
+        except Exception as exc:
+            log.warning("Error closing input stream: %s", exc)
+        finally:
+            self._stream = None
 
     # ── Ambient calibration ───────────────────────────────────────────────────
 
@@ -104,35 +134,9 @@ class AudioRecorder:
 
     # ── Recording ─────────────────────────────────────────────────────────────
 
-    def _drain_buffer(self) -> None:
-        """
-        Discard audio that accumulated in PortAudio's ring buffer while we
-        weren't actively listening (e.g. during LLM streaming + TTS playback).
-
-        Without this, the next ``record_once()`` call reads stale data at
-        memory speed, blasts through ``max_utterance_s``, and hands Whisper
-        a buffer of garbage — which it dutifully hallucinates into text.
-        """
-        try:
-            available = self._stream.get_read_available()
-        except Exception as exc:
-            log.debug("get_read_available() failed (%s); skipping drain.", exc)
-            return
-        dropped = 0
-        while available >= settings.chunk:
-            self._stream.read(settings.chunk, exception_on_overflow=False)
-            dropped += settings.chunk
-            available -= settings.chunk
-        if dropped:
-            log.debug(
-                "Drained %d stale samples (%.2f s) from mic buffer.",
-                dropped,
-                dropped / settings.rate,
-            )
-
     def record_once(self) -> str:
         """
-        Block until the user speaks and then falls silent.
+        Open the mic, record one utterance, close the mic, return the WAV path.
 
         End-of-utterance criteria:
         * VAD reports non-speech for ``silence_hangover_ms`` consecutive ms, OR
@@ -140,14 +144,16 @@ class AudioRecorder:
 
         If ``settings.record_seconds > 0`` the VAD is bypassed and a fixed
         window of that many seconds is captured instead.
-
-        Returns the path to the written WAV file.
         """
-        self._drain_buffer()
+        self._open_stream()
+        try:
+            if settings.record_seconds > 0:
+                return self._record_with_vcad_bypass(settings.record_seconds)
+            return self._record_with_vad()
+        finally:
+            self._close_stream()
 
-        if settings.record_seconds > 0:
-            return self._record_with_vcad_bypass(settings.record_seconds)
-
+    def _record_with_vad(self) -> str:
         frame_duration_s = settings.chunk / settings.rate
         hangover_frames = max(
             1,
@@ -219,14 +225,13 @@ class AudioRecorder:
     # ── Lifecycle ─────────────────────────────────────────────────────────────
 
     def close(self) -> None:
-        """Stop and release the audio stream and PortAudio."""
+        """Release any open input stream and terminate PortAudio."""
+        self._close_stream()
         try:
-            self._stream.stop_stream()
-            self._stream.close()
             self._pa.terminate()
-            log.info("Audio stream closed.")
+            log.info("Audio resources released.")
         except Exception as exc:
-            log.error("Error closing audio stream: %s", exc)
+            log.error("Error terminating PyAudio: %s", exc)
 
     def __enter__(self) -> "AudioRecorder":
         return self

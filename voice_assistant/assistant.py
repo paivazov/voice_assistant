@@ -20,6 +20,15 @@ IDLE → LISTENING → THINKING → SPEAKING → IDLE → …
 The state is informational for now (logged / observable) and provides clean
 hooks for wake-word (Phase 5) and barge-in (Phase 5).
 
+Ctrl+C semantics
+----------------
+* During SPEAKING: stops the current reply (kills playback, cancels the LLM
+  stream, keeps the partial reply in history) and returns to LISTENING.
+* During any other state: shuts the assistant down cleanly.
+* Pressing Ctrl+C twice in quick succession during SPEAKING — the second
+  one lands in the interrupt-cleanup path and propagates to ``run()``, so
+  it exits.
+
 Conversation history
 --------------------
 ``ConversationState`` accumulates messages and trims the oldest turns once the
@@ -31,6 +40,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from enum import Enum, auto
 from typing import TYPE_CHECKING
 
@@ -156,6 +166,12 @@ class Assistant:
         self._conv     = ConversationState(settings.history_max_chars)
         self._state    = State.IDLE
 
+        # Set by a Ctrl+C in the SPEAKING phase to stop the current reply
+        # mid-stream without exiting the session.  Press Ctrl+C again
+        # (outside SPEAKING) to quit.
+        self._interrupt = threading.Event()
+        self._partial_reply = ""
+
     # ── Public entry point ────────────────────────────────────────────────────
 
     def run(self) -> None:
@@ -188,14 +204,33 @@ class Assistant:
         log.info("User: %s", user_text)
         self._conv.add("user", user_text)
 
-        # 3. Generate + speak (overlapped via PlaybackQueue)
+        # 3. Generate + speak (overlapped via PlaybackQueue).
+        #    Ctrl+C during this phase = "stop talking" (caught here, not in run()).
+        #    Ctrl+C twice rapidly: the second one fires during cleanup and
+        #    propagates to run(), which exits.
         self._set_state(State.SPEAKING)
-        full_reply = self._stream_and_speak(self._conv.messages)
-        self._conv.add("assistant", full_reply)
-        log.info("Assistant [%d chars]: %s", len(full_reply), full_reply[:120])
+        self._interrupt.clear()
+        self._partial_reply = ""
+        interrupted = False
+        try:
+            full_reply = self._stream_and_speak(self._conv.messages)
+            self._player.drain()
+        except KeyboardInterrupt:
+            interrupted = True
+            self._interrupt.set()
+            full_reply = self._partial_reply
+            self._player.interrupt()
+            log.info("Speech interrupted by user.")
 
-        # 4. Wait for playback to finish before next recording cycle
-        self._player.drain()
+        # 4. Record what was actually said (partial reply on interrupt).
+        if full_reply.strip():
+            self._conv.add("assistant", full_reply)
+            log.info(
+                "Assistant [%d chars]%s: %s",
+                len(full_reply),
+                " (interrupted)" if interrupted else "",
+                full_reply[:120],
+            )
         self._set_state(State.IDLE)
 
     # ── Streaming pipeline ────────────────────────────────────────────────────
@@ -204,19 +239,27 @@ class Assistant:
         """
         Stream LLM tokens → assemble sentences → TTS → playback queue.
 
-        Returns the full assistant reply as a string.
+        Returns the full assistant reply as a string.  Honours
+        ``self._interrupt``: if it gets set (e.g. by Ctrl+C arriving while we
+        were inside the player's ``drain()`` and a retry happens), the loop
+        exits early.  The partial reply is published on ``self._partial_reply``
+        so the outer turn handler can store it in history.
         """
         buffer     = ""
         full_text  = ""
         counter    = [0]  # mutable sentence index for unique temp filenames
 
         for token in self._llm.chat_stream(messages):
+            if self._interrupt.is_set():
+                log.debug("Interrupt flag set; stopping LLM stream early.")
+                break
             buffer    += token
             full_text += token
+            self._partial_reply = full_text
             buffer     = _flush_sentences(buffer, self._tts, self._player, counter)
 
         # Flush any remaining text (last sentence may not end with punctuation)
-        if buffer.strip():
+        if buffer.strip() and not self._interrupt.is_set():
             _synthesise_and_enqueue(buffer.strip(), self._tts, self._player, counter)
 
         return full_text
@@ -225,5 +268,5 @@ class Assistant:
 
     def _set_state(self, state: State) -> None:
         if state != self._state:
-            log.debug("State: %s → %s", self._state.name, state.name)
+            log.info("State: %s → %s", self._state.name, state.name)
             self._state = state

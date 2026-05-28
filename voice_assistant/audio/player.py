@@ -13,8 +13,9 @@ Usage
     player = PlaybackQueue()
     player.enqueue("/tmp/sentence_0.wav")
     player.enqueue("/tmp/sentence_1.mp3")
-    player.drain()   # wait for all files to finish playing before next turn
-    player.stop()    # called once at shutdown
+    player.drain()       # wait for all queued files to finish playing
+    player.interrupt()   # kill current file + drop pending queue (barge-in)
+    player.stop()        # called once at shutdown
 
 Playback backends (chosen automatically per platform)
 ------------------------------------------------------
@@ -47,6 +48,8 @@ class PlaybackQueue:
 
     def __init__(self) -> None:
         self._q: queue.Queue[str | None] = queue.Queue()
+        self._current: subprocess.Popen | None = None
+        self._current_lock = threading.Lock()
         self._thread = threading.Thread(
             target=self._worker, name="audio-player", daemon=True
         )
@@ -62,6 +65,37 @@ class PlaybackQueue:
     def drain(self) -> None:
         """Block until every queued file has finished playing."""
         self._q.join()
+
+    def interrupt(self) -> None:
+        """
+        Stop the currently playing file and discard everything queued behind it.
+
+        Safe to call from any thread.  Used by the assistant to react to a
+        user-initiated barge-in (Ctrl+C) without tearing down the worker.
+        """
+        with self._current_lock:
+            proc = self._current
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except Exception as exc:
+                log.debug("terminate() on player process failed: %s", exc)
+
+        dropped = 0
+        while True:
+            try:
+                item = self._q.get_nowait()
+            except queue.Empty:
+                break
+            if item is _SENTINEL:
+                # Don't swallow the shutdown sentinel — put it back for the worker.
+                self._q.task_done()
+                self._q.put(_SENTINEL)
+                break
+            self._q.task_done()
+            dropped += 1
+        if dropped:
+            log.debug("Dropped %d pending playback item(s) on interrupt.", dropped)
 
     def stop(self) -> None:
         """Signal the worker to exit after draining the queue."""
@@ -84,65 +118,84 @@ class PlaybackQueue:
             finally:
                 self._q.task_done()
 
-    @staticmethod
-    def _play_file(filepath: str) -> None:
+    def _play_file(self, filepath: str) -> None:
         """
-        Play a single audio file, blocking until playback finishes.
-
-        Selection logic
-        ---------------
-        macOS  : ``afplay`` — built into every macOS install; handles WAV, MP3,
-                 AAC, AIFF, and more.  No Python package required.
-        Linux  : WAV → ``aplay`` (ALSA); MP3/other → ``mpg123`` if available,
-                 otherwise ``ffplay -nodisp -autoexit`` (part of ffmpeg).
-        Windows: ``wmplayer /close`` via subprocess.
-        Fallback: ``audioplayer`` Python package (requires its own native deps).
+        Play a single audio file, blocking until playback finishes.  The
+        underlying ``Popen`` handle is stashed on the queue so ``interrupt()``
+        can terminate it from another thread.
         """
-        is_wav = filepath.lower().endswith(".wav")
-
-        if sys.platform == "darwin":
-            # afplay is a macOS built-in CLI — zero extra deps, supports all
-            # common audio formats including MP3 and WAV.
-            _run(["afplay", filepath])
-
-        elif sys.platform.startswith("linux"):
-            if is_wav:
-                _run(["aplay", "-q", filepath])
-            else:
-                # MP3 / other formats — prefer mpg123, fall back to ffplay
-                if shutil.which("mpg123"):
-                    _run(["mpg123", "-q", filepath])
-                elif shutil.which("ffplay"):
-                    _run(["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", filepath])
-                else:
-                    log.warning(
-                        "Neither mpg123 nor ffplay found for non-WAV playback on Linux. "
-                        "Install one:  sudo apt install mpg123  OR  sudo apt install ffmpeg"
-                    )
-                    _fallback_audioplayer(filepath)
-
-        elif sys.platform == "win32":
-            if shutil.which("wmplayer"):
-                _run(["wmplayer", "/close", filepath])
-            else:
-                _fallback_audioplayer(filepath)
-
-        else:
+        cmd = _build_play_cmd(filepath)
+        if cmd is None:
             _fallback_audioplayer(filepath)
+            return
+
+        try:
+            proc = subprocess.Popen(
+                cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
+            )
+        except FileNotFoundError:
+            log.warning("Playback command '%s' not found.", cmd[0])
+            _fallback_audioplayer(filepath)
+            return
+
+        with self._current_lock:
+            self._current = proc
+        try:
+            _, stderr = proc.communicate()
+            # 0 = clean exit; negative = killed by signal (e.g. SIGTERM on interrupt)
+            if proc.returncode > 0:
+                log.warning(
+                    "%s returned %d: %s",
+                    cmd[0],
+                    proc.returncode,
+                    stderr.decode(errors="replace").strip(),
+                )
+        finally:
+            with self._current_lock:
+                self._current = None
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
-def _run(cmd: list[str]) -> None:
-    """Run a subprocess playback command, logging any non-zero exit."""
-    result = subprocess.run(cmd, check=False, capture_output=True)
-    if result.returncode != 0:
+def _build_play_cmd(filepath: str) -> list[str] | None:
+    """
+    Pick the playback command for the current platform.
+
+    Selection logic
+    ---------------
+    macOS  : ``afplay`` — built into every macOS install; handles WAV, MP3,
+             AAC, AIFF, and more.  No Python package required.
+    Linux  : WAV → ``aplay`` (ALSA); MP3/other → ``mpg123`` if available,
+             otherwise ``ffplay -nodisp -autoexit`` (part of ffmpeg).
+    Windows: ``wmplayer /close`` via subprocess.
+
+    Returns None when no suitable CLI tool is available — the caller falls
+    back to the ``audioplayer`` Python package.
+    """
+    is_wav = filepath.lower().endswith(".wav")
+
+    if sys.platform == "darwin":
+        return ["afplay", filepath]
+
+    if sys.platform.startswith("linux"):
+        if is_wav:
+            return ["aplay", "-q", filepath]
+        if shutil.which("mpg123"):
+            return ["mpg123", "-q", filepath]
+        if shutil.which("ffplay"):
+            return ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", filepath]
         log.warning(
-            "%s returned %d: %s",
-            cmd[0],
-            result.returncode,
-            result.stderr.decode(errors="replace").strip(),
+            "Neither mpg123 nor ffplay found for non-WAV playback on Linux. "
+            "Install one:  sudo apt install mpg123  OR  sudo apt install ffmpeg"
         )
+        return None
+
+    if sys.platform == "win32":
+        if shutil.which("wmplayer"):
+            return ["wmplayer", "/close", filepath]
+        return None
+
+    return None
 
 
 def _fallback_audioplayer(filepath: str) -> None:
