@@ -108,6 +108,9 @@ voice_assistant/
     gtts.py          # GttsTTS (online fallback)
   assistant.py       # orchestrator + conversation state machine
   __main__.py        # entrypoint, wiring/DI
+
+voice_assistant_backend_service/   # separate project (GPU droplet)
+  app.py             # FastAPI service: /transcribe, /chat, /healthz
 ```
 
 **Patterns applied**
@@ -149,5 +152,5 @@ voice_assistant/
 - systemd units with `Restart=on-failure` on both ends.
 - Health check endpoint `/healthz` (model loaded? GPU visible?).
 
-See `DEPLOY_LLM.md` for the server build and `RASPBERRY_PI.md` for the device
-setup. Phasing is in `ROADMAP.md`.
+See `voice_assistant_backend_service/docs/DEPLOY.md` for the server build and
+`RASPBERRY_PI.md` for the device setup. Phasing is in `ROADMAP.md`.

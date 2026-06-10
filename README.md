@@ -108,18 +108,12 @@ cp .env.example .env
 # Edit .env — set CLOUD_URL, API_TOKEN, PIPER_MODEL
 ```
 
-### DigitalOcean GPU droplet (cloud gateway)
+### Cloud backend (DigitalOcean GPU droplet)
 
-See [`docs/DEPLOY_LLM.md`](docs/DEPLOY_LLM.md) for the full server setup:
-Ollama, faster-whisper, FastAPI gateway, TLS via Caddy, and systemd units.
-
-```bash
-# Quick start (no TLS, for testing)
-cd gateway
-pip install -r requirements.txt
-export API_TOKEN=dev-token-change-me
-uvicorn app:app --host 127.0.0.1 --port 8080
-```
+The backend service lives in the separate
+[`voice_assistant_backend_service`](../voice_assistant_backend_service) project.
+See its `docs/DEPLOY.md` for the full setup: Ollama, faster-whisper, FastAPI,
+TLS via Caddy, and systemd units.
 
 ---
 
@@ -270,13 +264,8 @@ voice_assistant/        ← Python package (the assistant client)
   assistant.py          ← orchestrator: state machine + sentence assembler
   __main__.py           ← dependency wiring, entrypoint
 
-gateway/                ← FastAPI service for the DigitalOcean GPU droplet
-  app.py                ← /transcribe, /chat (SSE), /healthz
-  requirements.txt
-
 docs/
   ARCHITECTURE.md       ← deep-dive for contributors
-  DEPLOY_LLM.md         ← cloud gateway setup guide
   RASPBERRY_PI.md       ← Pi 4 setup guide
   ROADMAP.md            ← phased development plan
   IMPROVEMENT_PLAN.md   ← design decisions and patterns

@@ -24,7 +24,7 @@ All foundation work is done and lives in the `voice_assistant/` package:
 - **TTS** — `PiperTTS` (offline, Ukrainian); `GttsTTS` (online fallback).
 - **Playback** — `PlaybackQueue` (threaded); native CLI per platform (`afplay` /
   `aplay` / `mpg123`); sentence assembler overlaps generation and speech.
-- **Gateway** — FastAPI service (`gateway/app.py`) for the GPU droplet.
+- **Backend service** — FastAPI service (`voice_assistant_backend_service`) for the GPU droplet.
 - **Structured logging**, `IDLE→LISTENING→THINKING→SPEAKING` state machine.
 
 ---
@@ -49,7 +49,7 @@ All foundation work is done and lives in the `voice_assistant/` package:
 ---
 
 ## Phase 6 — Cloud STT + LLM (2–3 days)
-- Stand up the DigitalOcean GPU droplet per `DEPLOY_LLM.md`. 🛡
+- Stand up the DigitalOcean GPU droplet per `voice_assistant_backend_service/docs/DEPLOY.md`. 🛡
 - Switch `USE_LOCAL_STT=false` and `USE_LOCAL_LLM=false` in `.env`. ⚡
 - Bind Ollama to localhost; proxy through the gateway; enable TLS. 🛡
 

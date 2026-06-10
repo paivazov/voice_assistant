@@ -1,7 +1,7 @@
 # Running on Raspberry Pi 4 (4 GB)
 
 The Pi handles **audio I/O, VAD, and local TTS (Piper)**; transcription and the
-LLM run in the cloud (see `DEPLOY_LLM.md`).
+LLM run in the cloud (see `voice_assistant_backend_service/docs/DEPLOY.md`).
 
 ---
 

@@ -64,8 +64,5 @@ voice_assistant/
 
 `CLOUD_URL` and `API_TOKEN` are only required when at least one cloud backend is active.
 
-**Run the gateway** (on DigitalOcean GPU droplet):
-```bash
-cd gateway && uvicorn app:app --host 127.0.0.1 --port 8080
-```
-See `docs/DEPLOY_LLM.md` for the full server setup and `docs/RASPBERRY_PI.md` for Pi setup.
+The cloud backend lives in the separate `voice_assistant_backend_service` project.
+See `docs/RASPBERRY_PI.md` for Pi setup.

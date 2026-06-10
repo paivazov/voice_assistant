@@ -22,7 +22,6 @@ why each design decision was made, and know exactly where to add or change thing
    - [tts/](#57-tts)
    - [assistant.py](#58-assistantpy)
    - [\_\_main\_\_.py](#59-__main__py)
-   - [gateway/app.py](#510-gatewayapppy)
 6. [Configuration reference](#6-configuration-reference)
 7. [Backend matrix](#7-backend-matrix)
 8. [Adding a new backend](#8-adding-a-new-backend)
@@ -49,7 +48,7 @@ why each design decision was made, and know exactly where to add or change thing
                          │ HTTPS + bearer token
                          ▼
 ┌──────────────── DigitalOcean GPU droplet ──────────────────────────────────┐
-│  FastAPI gateway                                                            │
+│  voice_assistant_backend_service  (separate project)                       │
 │    POST /transcribe ──► faster-whisper (GPU, large-v3, int8_float16)       │
 │    POST /chat       ──► Ollama /api/chat (stream=true)  aya-expanse:8b     │
 │    GET  /healthz    ──► {"ok": true, ...}                                  │
@@ -66,6 +65,9 @@ why each design decision was made, and know exactly where to add or change thing
 **Development mode** — both STT and LLM run locally via `faster-whisper` and
 the `ollama` SDK.  No cloud needed.  Toggle with `USE_LOCAL_STT=true` and
 `USE_LOCAL_LLM=true` in `.env`.
+
+The cloud backend (`voice_assistant_backend_service`) is a separate project.
+See its `docs/ARCHITECTURE.md` for the server-side deep-dive.
 
 ---
 
@@ -99,16 +101,16 @@ voice_assistant/          ← installable Python package (the Pi client)
 ├── assistant.py          ← Assistant, ConversationState, State, sentence assembler
 └── __main__.py           ← DI wiring; program entry point
 
-gateway/
-├── app.py                ← FastAPI service for the GPU droplet
-└── requirements.txt
-
 docs/
-├── ARCHITECTURE.md       ← this file
-├── DEPLOY_LLM.md         ← GPU droplet setup
+├── ARCHITECTURE.md       ← this file (client-side)
 ├── RASPBERRY_PI.md       ← Pi 4 setup
 ├── ROADMAP.md
 └── IMPROVEMENT_PLAN.md
+
+voice_assistant_backend_service/   ← separate project (GPU droplet)
+  app.py                           ← FastAPI: /transcribe, /chat (SSE), /healthz
+  docs/ARCHITECTURE.md             ← server-side architecture
+  docs/DEPLOY.md                   ← GPU droplet setup guide
 ```
 
 ---
@@ -539,41 +541,6 @@ WHISPER_MODEL=base USE_LOCAL_STT=true uv run python -m voice_assistant
 
 ---
 
-### 5.10 `gateway/app.py`
-
-A **FastAPI** application that runs on the GPU droplet.  It has three routes:
-
-| Route | Method | Purpose |
-|---|---|---|
-| `/healthz` | GET | Liveness probe — returns model name, device |
-| `/transcribe` | POST | Multipart WAV → Whisper → JSON text |
-| `/chat` | POST | JSON messages → Ollama SSE → SSE forward |
-
-**Authentication:** every route except `/healthz` checks
-`Authorization: Bearer {API_TOKEN}`.  The token is read from the
-`API_TOKEN` environment variable.  A missing or wrong token returns HTTP 401.
-
-**Whisper model** is loaded once during `lifespan` startup (FastAPI's
-`@asynccontextmanager` lifespan hook).  The model uses GPU and
-`int8_float16` compute type to fit in modest VRAM.
-
-**Chat streaming:** the `/chat` handler opens a streaming request to
-`http://127.0.0.1:11434/api/chat` (local Ollama) and re-emits each
-NDJSON line as a Server-Sent Events `data:` line.  The client
-(`OllamaHttpLLM`) parses these.
-
-```
-Pi           → POST /chat {"messages": [...]}
-Gateway      → POST http://127.0.0.1:11434/api/chat stream=true
-Ollama NDJSON ← {"message":{"content":"token"},"done":false}
-Gateway SSE  → data: {"message":{"content":"token"},"done":false}
-Pi           ← yields "token" from chat_stream()
-```
-
-**Security:** Ollama is bound to `127.0.0.1:11434` — not exposed publicly.
-Only the gateway port is open through `ufw`.  See `docs/DEPLOY_LLM.md`.
-
----
 
 ## 6. Configuration reference
 
@@ -585,7 +552,7 @@ They are documented inline; this table is a quick reference.
 | `CLOUD_URL` | str | `""` | `CloudWhisperSTT`, `OllamaHttpLLM`, `__main__` |
 | `API_TOKEN` | str | `""` | `__main__` (HTTP header) |
 | `LOCALE` | str | `"uk"` | `GttsTTS`, `LocalWhisperSTT`, `CloudWhisperSTT` |
-| `LLM_MODEL` | str | `"aya-expanse:8b"` | `LocalOllamaLLM`, gateway `LLM_MODEL` |
+| `LLM_MODEL` | str | `"aya-expanse:8b"` | `LocalOllamaLLM` |
 | `USE_LOCAL_LLM` | bool | `false` | `__main__` |
 | `OLLAMA_BASE_URL` | str | `"http://localhost:11434"` | `LocalOllamaLLM` |
 | `USE_LOCAL_STT` | bool | `false` | `__main__` |
