@@ -2,8 +2,8 @@
 name = "voice-assistant"
 version = "0.2.0"
 description = "Local voice assistant: mic → cloud STT → streaming LLM → local Piper TTS"
-readme = "../README.md"
-requires-python = ">=3.13"
+readme = "README.md"
+requires-python = ">=3.14"
 
 # ── Pi client dependencies ────────────────────────────────────────────────────
 # These are needed to run  python -m voice_assistant  on the Raspberry Pi.
