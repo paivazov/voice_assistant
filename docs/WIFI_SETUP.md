@@ -1,0 +1,167 @@
+# Wi-Fi Onboarding Service
+
+How a customer connects a fresh, headless box to their home Wi-Fi — with no
+screen or keyboard — using a phone or laptop.
+
+The service lives in the top-level **`wifi_connecting_service/`** package and
+runs in the same uv virtualenv as the voice assistant.
+
+---
+
+## Purpose
+
+On boot (and any time Wi-Fi later drops) the box checks whether it is online.
+If it is **not**, it:
+
+1. Raises its own Wi-Fi hotspot (`VoiceBox-Setup` by default).
+2. Speaks a Ukrainian prompt asking the user to join that network.
+3. Serves a captive-portal web form where the user picks their home network and
+   enters the password.
+4. On a **verified** connection, says *"Успішно під'єднано"*, then tears down the
+   web server and hotspot.
+
+If the box is already online at boot, the service stays quiet and the voice
+assistant starts normally.
+
+---
+
+## Flow
+
+```
+       boot / Wi-Fi drop
+              │
+              ▼
+      ┌───────────────┐   online   ┌──────────────────────────┐
+      │ is_online() ? │ ─────────► │ keep monitoring (no AP)   │
+      └───────────────┘            │ → voice assistant runs    │
+              │ offline            └──────────────────────────┘
+              ▼
+   start hotspot (nmcli)
+   speak offline prompt (Piper, offline)
+   serve captive portal at http://10.42.0.1/
+              │
+   user joins "VoiceBox-Setup" → DNS hijack → form pops up
+   user selects SSID + password → POST /api/connect
+              │ success (internet verified)
+              ▼
+   speak "Успішно під'єднано"
+   stop web server + hotspot → back to monitoring
+```
+
+The captive portal appears automatically because NetworkManager's shared-mode
+dnsmasq is configured (see install step 3) to resolve **every** domain to the
+gateway, and the web server redirects all unknown paths — including the OS
+connectivity-check URLs (`/generate_204`, `/hotspot-detect.html`, …) — to the
+form.
+
+---
+
+## Architecture
+
+Same strategy-pattern + dependency-injection style as the assistant. Concrete
+pieces are wired only in `__main__.py`.
+
+```
+wifi_connecting_service/
+  __main__.py        ← composition root; --server-only dev mode
+  supervisor.py      ← Supervisor: connectivity monitor + onboarding lifecycle
+  server.py          ← FastAPI app factory + captive-portal routes
+  config.py          ← WifiSettings (pydantic-settings, WIFI_* env, shared .env)
+  messages.py        ← Ukrainian spoken/UI strings
+  voice.py           ← speak(): reuses voice_assistant TTS + PlaybackQueue
+  network/
+    base.py          ← NetworkBackend ABC + Network / ConnectResult
+    nmcli.py         ← NmcliBackend (NetworkManager, real, on the Pi)
+    mock.py          ← MockBackend (in-memory, for laptop dev)
+  templates/index.html
+  static/{styles.css, app.js}
+deploy/
+  wifi-connecting-service.service   ← systemd unit
+  nm-dnsmasq-redirect.conf          ← DNS-hijack drop-in
+```
+
+> **Spoken prompt needs Piper.** The first prompt plays while the box is
+> offline, so it can only be spoken by the offline Piper backend. Set
+> `PIPER_MODEL` in `.env`. Without it, `speak()` logs a warning and the prompt
+> is skipped (the web flow still works).
+
+---
+
+## Configuration
+
+All keys use the `WIFI_` prefix and live in the same `.env` as the assistant.
+
+| Variable | Default | Description |
+|---|---|---|
+| `WIFI_BACKEND` | `nmcli` | `nmcli` (Pi) or `mock` (laptop dev) |
+| `WIFI_HOTSPOT_SSID` | `VoiceBox-Setup` | SSID broadcast by the onboarding hotspot |
+| `WIFI_HOTSPOT_PASSWORD` | _(empty)_ | Hotspot password; empty = open network (≥8 chars if set) |
+| `WIFI_HOTSPOT_INTERFACE` | `wlan0` | Wireless interface for scan + hotspot |
+| `WIFI_GATEWAY_IP` | `10.42.0.1` | Captive-portal address (NetworkManager shared default) |
+| `WIFI_SERVER_PORT` | `80` | Web server port (80 needed for OS captive detection) |
+| `WIFI_CONNECTIVITY_CHECK_INTERVAL_S` | `10` | Seconds between connectivity checks |
+| `WIFI_CONNECT_TIMEOUT_S` | `45` | Max wait for one connection attempt |
+
+---
+
+## Install on the Raspberry Pi
+
+Bookworm ships NetworkManager, so no extra network stack is needed.
+
+```bash
+# 1. Install the service deps into the existing venv
+cd /home/pi/voice_assistant
+uv sync --extra wifi --extra pi          # fastapi + uvicorn + jinja2, and Piper
+
+# 2. Captive-portal DNS hijack (makes the sign-in page pop up automatically)
+sudo cp deploy/nm-dnsmasq-redirect.conf \
+        /etc/NetworkManager/dnsmasq-shared.d/redirect.conf
+sudo systemctl restart NetworkManager
+
+# 3. Autostart the supervisor (runs as root: nmcli + dnsmasq + port 80)
+sudo cp deploy/wifi-connecting-service.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now wifi-connecting-service
+journalctl -u wifi-connecting-service -f   # live logs
+```
+
+The assistant unit keeps `After=network-online.target`, so on a fresh box it
+waits until this service brings Wi-Fi up.
+
+---
+
+## Development on a laptop
+
+No NetworkManager required — use the mock backend to exercise the UI and the
+request flow in a browser:
+
+```bash
+uv sync --extra wifi
+WIFI_BACKEND=mock WIFI_SERVER_PORT=8080 \
+    uv run python -m wifi_connecting_service --server-only
+# open http://127.0.0.1:8080
+```
+
+With the mock backend, a connection **succeeds** only when the password is
+`correct` (override with `WIFI_MOCK_PASSWORD`), so you can see both the
+success state and the Ukrainian "wrong password" message.
+
+Run the tests:
+
+```bash
+uv sync --extra wifi --extra dev
+uv run pytest
+```
+
+---
+
+## Troubleshooting
+
+| Symptom | Likely cause / fix |
+|---|---|
+| No spoken prompt when offline | `PIPER_MODEL` not set — gTTS can't speak offline. Set a Piper voice in `.env`. |
+| Form doesn't pop up on join | dnsmasq drop-in missing/not loaded → re-copy `redirect.conf`, `sudo systemctl restart NetworkManager`. |
+| `nmcli not found` | Not on NetworkManager. Use Bookworm, or set `WIFI_BACKEND=mock` for dev. |
+| Permission denied binding port 80 | Service must run as root (the provided systemd unit does). |
+| "Невірний пароль" on a correct password | nmcli verifies internet after associating; a router with no WAN can read as `bad_password`/`no_internet`. Check the uplink. |
+| Hotspot won't start | Another process holds `wlan0`, or the adapter can't AP+STA at once. Check `nmcli dev status`. |

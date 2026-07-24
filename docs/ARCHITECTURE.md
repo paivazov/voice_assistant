@@ -101,9 +101,22 @@ voice_assistant/          ← installable Python package (the Pi client)
 ├── assistant.py          ← Assistant, ConversationState, State, sentence assembler
 └── __main__.py           ← DI wiring; program entry point
 
+wifi_connecting_service/  ← separate process: headless Wi-Fi onboarding (§5.10)
+├── supervisor.py         ← Supervisor: connectivity monitor + lifecycle
+├── server.py             ← FastAPI captive-portal app
+├── network/              ← NetworkBackend ABC + nmcli / mock backends
+├── voice.py              ← speak() — reuses voice_assistant TTS + PlaybackQueue
+├── templates/, static/   ← the web form
+└── __main__.py           ← entry point (--server-only for UI dev)
+
+deploy/
+├── wifi-connecting-service.service ← systemd unit
+└── nm-dnsmasq-redirect.conf        ← captive-portal DNS-hijack drop-in
+
 docs/
 ├── ARCHITECTURE.md       ← this file (client-side)
 ├── RASPBERRY_PI.md       ← Pi 4 setup
+├── WIFI_SETUP.md         ← Wi-Fi onboarding service
 ├── ROADMAP.md
 └── IMPROVEMENT_PLAN.md
 
@@ -538,6 +551,36 @@ USE_LOCAL_LLM=true uv run python -m voice_assistant
 # Use a different Whisper model size
 WHISPER_MODEL=base USE_LOCAL_STT=true uv run python -m voice_assistant
 ```
+
+---
+
+### 5.10 `wifi_connecting_service/` (separate process)
+
+A standalone onboarding service — its own `python -m wifi_connecting_service`
+process and systemd unit — that gets a headless box onto Wi-Fi. It follows the
+same Strategy + DI conventions and reuses the assistant's TTS.
+
+- `network/base.py` — `NetworkBackend` ABC (`scan`, `connect`, `start_hotspot`,
+  `stop_hotspot`, `is_online`, `current_ssid`) plus `Network` / `ConnectResult`.
+- `network/nmcli.py` — `NmcliBackend`: drives NetworkManager via `nmcli`
+  (Bookworm default) for scan, connect, and hotspot. Parses terse (`-t`) output
+  and verifies real connectivity after associating.
+- `network/mock.py` — `MockBackend`: in-memory, for laptop UI/dev.
+- `config.py` — `WifiSettings` (`WIFI_*` env keys, shared `.env`).
+- `voice.py` — `speak()` builds a `voice_assistant` TTS backend (Piper offline,
+  gTTS fallback) and plays through `PlaybackQueue`. The offline prompt requires
+  Piper, since there is no internet to reach gTTS.
+- `server.py` — FastAPI app factory: `GET /`, `GET /api/networks`,
+  `POST /api/connect`, and a captive-portal catch-all that redirects every
+  unknown path (and the OS connectivity-check URLs) to the form.
+- `supervisor.py` — `Supervisor`: monitors connectivity; when offline, raises
+  the hotspot, speaks the prompt, serves the portal until a verified connection,
+  speaks success, and tears down. Re-runs on any later disconnect.
+- `__main__.py` — composition root; `--server-only` runs just the web form on
+  localhost for UI development.
+
+Captive-portal auto-redirect relies on the dnsmasq drop-in in
+`deploy/nm-dnsmasq-redirect.conf`. See `docs/WIFI_SETUP.md`.
 
 ---
 

@@ -26,6 +26,10 @@ All foundation work is done and lives in the `voice_assistant/` package:
   `aplay` / `mpg123`); sentence assembler overlaps generation and speech.
 - **Backend service** — FastAPI service (`voice_assistant_backend_service`) for the GPU droplet.
 - **Structured logging**, `IDLE→LISTENING→THINKING→SPEAKING` state machine.
+- **Wi-Fi onboarding (v0.0.2)** — headless setup over a captive portal:
+  `wifi_connecting_service/` raises a hotspot when offline, speaks a Ukrainian
+  prompt, serves a web form (FastAPI), and connects via NetworkManager. ✨🛡
+  See `docs/WIFI_SETUP.md`.
 
 ---
 

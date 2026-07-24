@@ -17,6 +17,10 @@ local Piper TTS — keeping the Pi CPU load low and end-to-end latency around 2�
 For development on a laptop, both STT and LLM can run fully locally (faster-whisper
 + Ollama) with no cloud required.
 
+A separate **Wi-Fi onboarding service** lets a customer connect a headless box to
+their home router from a phone or laptop — no screen or keyboard needed. See
+[`docs/WIFI_SETUP.md`](docs/WIFI_SETUP.md).
+
 ---
 
 ## Demo
@@ -224,6 +228,25 @@ journalctl -u voice_assistant -f   # live logs
 
 ---
 
+## Wi-Fi onboarding (headless setup)
+
+If the box boots without internet, the **Wi-Fi onboarding service** raises its
+own hotspot, speaks a Ukrainian prompt, and serves a captive-portal web form so
+the user can join their home network from a phone — then it tears the hotspot
+down and the assistant starts. It runs in the same virtualenv:
+
+```bash
+uv sync --extra wifi --extra pi        # fastapi/uvicorn/jinja2 + Piper
+# UI preview on a laptop (no Pi hardware needed):
+WIFI_BACKEND=mock WIFI_SERVER_PORT=8080 \
+  uv run python -m wifi_connecting_service --server-only   # → http://127.0.0.1:8080
+```
+
+Full install (systemd unit + captive-portal DNS drop-in) is in
+[`docs/WIFI_SETUP.md`](docs/WIFI_SETUP.md).
+
+---
+
 ## Troubleshooting
 
 | Symptom | Likely cause / fix |
@@ -264,9 +287,21 @@ voice_assistant/        ← Python package (the assistant client)
   assistant.py          ← orchestrator: state machine + sentence assembler
   __main__.py           ← dependency wiring, entrypoint
 
+wifi_connecting_service/  ← Wi-Fi onboarding service (captive portal)
+  supervisor.py         ← connectivity monitor + onboarding lifecycle
+  server.py             ← FastAPI app + captive-portal routes
+  network/              ← NetworkBackend ABC; nmcli (Pi) + mock (dev)
+  templates/, static/   ← the web form
+  __main__.py           ← entrypoint (--server-only for UI dev)
+
+deploy/
+  wifi-connecting-service.service ← systemd unit for the onboarding service
+  nm-dnsmasq-redirect.conf        ← captive-portal DNS-hijack drop-in
+
 docs/
   ARCHITECTURE.md       ← deep-dive for contributors
   RASPBERRY_PI.md       ← Pi 4 setup guide
+  WIFI_SETUP.md         ← Wi-Fi onboarding service guide
   ROADMAP.md            ← phased development plan
   IMPROVEMENT_PLAN.md   ← design decisions and patterns
 ```

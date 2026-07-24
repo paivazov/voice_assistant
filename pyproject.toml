@@ -37,9 +37,22 @@ local = [
     "ollama>=0.6.2",
 ]
 
+# Wi-Fi onboarding service — captive-portal web form served from the Pi's own
+# hotspot when the box is offline.  Runs in the same venv as the Pi client.
+wifi = [
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.29",
+    "jinja2>=3.1",
+]
+
 # All optional extras combined (convenient for dev laptops)
 all = [
-    "voice-assistant[pi,local]",
+    "voice-assistant[pi,local,wifi]",
+]
+
+# Test tooling.
+dev = [
+    "pytest>=8",
 ]
 
 [build-system]
@@ -47,4 +60,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["voice_assistant"]
+packages = ["voice_assistant", "wifi_connecting_service"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

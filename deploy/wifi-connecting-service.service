@@ -1,0 +1,27 @@
+# systemd unit for the Wi-Fi onboarding service.
+#
+# Install on the Raspberry Pi:
+#   sudo cp deploy/wifi-connecting-service.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now wifi-connecting-service
+#
+# Runs as root: needs nmcli (NetworkManager), the dnsmasq drop-in, and to bind
+# port 80 for captive-portal auto-detection.  Adjust WorkingDirectory / paths
+# to match where the repo is checked out and where the uv venv lives.
+
+[Unit]
+Description=VoiceBox Wi-Fi onboarding (captive portal)
+After=NetworkManager.service
+Wants=NetworkManager.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/home/pi/voice_assistant
+# Use the project's uv-managed virtualenv interpreter.
+ExecStart=/home/pi/voice_assistant/.venv/bin/python -m wifi_connecting_service
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

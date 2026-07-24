@@ -16,14 +16,16 @@ This project uses [uv](https://docs.astral.sh/uv/) (see `uv.lock`, `requires-pyt
 ```bash
 uv sync                           # install core dependencies
 uv sync --extra local             # + faster-whisper + ollama (local dev backends)
+uv sync --extra wifi --extra dev  # + fastapi/uvicorn/jinja2 (Wi-Fi service) + pytest
 uv run python -m voice_assistant  # run the assistant (cloud mode by default)
 
 # Full local dev mode — no cloud required (needs Ollama running locally):
 USE_LOCAL_LLM=true USE_LOCAL_STT=true uv run python -m voice_assistant
+
+uv run pytest                     # tests for the Wi-Fi onboarding service
 ```
 
 Copy `.env.example` to `.env` and configure before running.
-There are no tests, linters, or build steps configured.
 
 ## Architecture
 
@@ -66,3 +68,15 @@ voice_assistant/
 
 The cloud backend lives in the separate `voice_assistant_backend_service` project.
 See `docs/RASPBERRY_PI.md` for Pi setup.
+
+### `wifi_connecting_service/` package
+
+Headless Wi-Fi onboarding. A `Supervisor` (`supervisor.py`) monitors
+connectivity; when offline it raises a NetworkManager hotspot, speaks a Ukrainian
+prompt (reusing the assistant's Piper TTS via `voice.py`), and serves a captive-
+portal FastAPI form (`server.py`) where the user enters their Wi-Fi credentials.
+The same strategy pattern applies: `network/base.py` defines `NetworkBackend`,
+with `nmcli.py` (real, on the Pi) and `mock.py` (laptop dev) implementations
+selected by `WIFI_BACKEND`. Config is `WifiSettings` (`WIFI_*` keys, shared
+`.env`). Runs as a separate `python -m wifi_connecting_service` process / systemd
+unit. See `docs/WIFI_SETUP.md`.

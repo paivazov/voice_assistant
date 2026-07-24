@@ -136,6 +136,32 @@ journalctl -u voice_assistant -f      # watch logs
 
 ---
 
+## 9. Wi-Fi onboarding (headless setup)
+
+So a customer can connect the box to their home Wi-Fi without a screen or
+keyboard, install the **Wi-Fi onboarding service**. It uses NetworkManager
+(default on Bookworm) and runs in the same venv:
+
+```bash
+cd /home/pi/voice_assistant
+uv sync --extra wifi --extra pi      # fastapi/uvicorn/jinja2 + Piper (offline prompt)
+
+# Captive-portal DNS hijack → the form pops up automatically on join
+sudo cp deploy/nm-dnsmasq-redirect.conf \
+        /etc/NetworkManager/dnsmasq-shared.d/redirect.conf
+sudo systemctl restart NetworkManager
+
+# Autostart (runs as root: nmcli + dnsmasq + port 80)
+sudo cp deploy/wifi-connecting-service.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now wifi-connecting-service
+```
+
+Set `PIPER_MODEL` in `.env` so the offline prompt can be spoken. Full details,
+config keys, and troubleshooting are in [`WIFI_SETUP.md`](WIFI_SETUP.md).
+
+---
+
 ## Troubleshooting
 
 | Symptom | Likely cause / fix |
