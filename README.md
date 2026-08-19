@@ -301,6 +301,7 @@ deploy/
 docs/
   ARCHITECTURE.md       ← deep-dive for contributors
   RASPBERRY_PI.md       ← Pi 4 setup guide
+  CONNECTING_TO_PI.md   ← SSH access to the sandbox Pi
   WIFI_SETUP.md         ← Wi-Fi onboarding service guide
   ROADMAP.md            ← phased development plan
   IMPROVEMENT_PLAN.md   ← design decisions and patterns
