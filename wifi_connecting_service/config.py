@@ -82,6 +82,17 @@ class WifiSettings(BaseSettings):
         gt=0,
         description="Maximum time to wait for a single connection attempt.",
     )
+    offline_confirm_s: float = Field(
+        default=45.0,
+        ge=0,
+        description=(
+            "How long the box must read offline *continuously* before the "
+            "hotspot goes up.  Guards the boot race — NetworkManager reports "
+            "no connectivity for several seconds after it starts, long before "
+            "Wi-Fi has associated — and transient blips later on.  0 restores "
+            "the old behaviour of onboarding on the first offline reading."
+        ),
+    )
 
 
 # Singleton — import this everywhere instead of instantiating WifiSettings.

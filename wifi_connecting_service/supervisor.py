@@ -41,14 +41,50 @@ class Supervisor:
         self._backend = backend
 
     def run(self) -> None:
-        """Monitor forever, onboarding whenever the box goes offline."""
-        log.info("Wi-Fi supervisor started (backend=%s).", wifi_settings.backend)
+        """Monitor forever, onboarding whenever the box stays offline.
+
+        Onboarding needs the box to read offline *continuously* for
+        ``WIFI_OFFLINE_CONFIRM_S``.  A single reading is not enough: this unit
+        is ordered ``After=NetworkManager.service``, which only means NM's
+        process has started — on the sandbox Pi, wlan0 does not have a route
+        until ~4.6 s later, and NM does not report ``CONNECTIVITY=full`` until
+        later still.  Acting on the first reading would tear down working Wi-Fi
+        and raise the hotspot on every single boot.  The same confirmation
+        window absorbs transient blips during normal operation.
+        """
+        log.info(
+            "Wi-Fi supervisor started (backend=%s, confirming offline for %.0f s "
+            "before onboarding).",
+            wifi_settings.backend,
+            wifi_settings.offline_confirm_s,
+        )
+        offline_since: float | None = None
         while True:
             if self._backend.is_online():
-                log.debug("Online (%s) — monitoring.", self._backend.current_ssid())
+                if offline_since is not None:
+                    log.info(
+                        "Back online (%s) before the confirmation window elapsed "
+                        "— no onboarding needed.",
+                        self._backend.current_ssid(),
+                    )
+                    offline_since = None
+                else:
+                    log.debug("Online (%s) — monitoring.", self._backend.current_ssid())
             else:
-                log.info("Offline — entering onboarding.")
-                self._onboard()
+                now = time.monotonic()
+                if offline_since is None:
+                    offline_since = now
+                    log.info(
+                        "Offline — confirming for %.0f s before raising the hotspot.",
+                        wifi_settings.offline_confirm_s,
+                    )
+                if now - offline_since >= wifi_settings.offline_confirm_s:
+                    log.info(
+                        "Still offline after %.0f s — entering onboarding.",
+                        now - offline_since,
+                    )
+                    self._onboard()
+                    offline_since = None
             time.sleep(wifi_settings.connectivity_check_interval_s)
 
     def _onboard(self) -> None:

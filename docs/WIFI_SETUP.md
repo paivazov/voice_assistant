@@ -11,7 +11,7 @@ runs in the same uv virtualenv as the voice assistant.
 ## Purpose
 
 On boot (and any time Wi-Fi later drops) the box checks whether it is online.
-If it is **not**, it:
+If it stays offline for `WIFI_OFFLINE_CONFIRM_S` (45 s by default), it:
 
 1. Raises its own Wi-Fi hotspot (`VoiceBox-Setup` by default).
 2. Speaks a Ukrainian prompt asking the user to join that network.
@@ -37,7 +37,8 @@ progress, then greeting the user — lives in [`STARTUP.md`](STARTUP.md).
       ┌───────────────┐   online   ┌──────────────────────────┐
       │ is_online() ? │ ─────────► │ keep monitoring (no AP)   │
       └───────────────┘            │ → voice assistant runs    │
-              │ offline            └──────────────────────────┘
+              │ offline for        └──────────────────────────┘
+              │ WIFI_OFFLINE_CONFIRM_S (45 s) — see below
               ▼
    start hotspot (nmcli)
    speak offline prompt (Piper, offline)
@@ -50,6 +51,26 @@ progress, then greeting the user — lives in [`STARTUP.md`](STARTUP.md).
    speak "Успішно під'єднано"
    stop web server + hotspot → back to monitoring
 ```
+
+### Why offline has to be *confirmed*
+
+The unit is ordered `After=NetworkManager.service`, but that only means NM's
+process has started — not that Wi-Fi has associated. Measured on the sandbox
+Pi 3: NM started at `12:45:21.5`, wlan0 did not have a route until
+`12:45:26.1`, and `CONNECTIVITY=full` came later still. Acting on the first
+reading would tear down working Wi-Fi and raise the hotspot **on every boot**.
+
+So the supervisor requires the box to read offline continuously for
+`WIFI_OFFLINE_CONFIRM_S` before onboarding, and resets the window the moment it
+sees connectivity return:
+
+```
+Offline — confirming for 45 s before raising the hotspot.
+Back online (ASUS) before the confirmation window elapsed — no onboarding needed.
+```
+
+The same window absorbs transient blips during normal operation. Set it to `0`
+to onboard on the first offline reading.
 
 The captive portal appears automatically because NetworkManager's shared-mode
 dnsmasq is configured (see install step 3) to resolve **every** domain to the
@@ -105,6 +126,7 @@ All keys use the `WIFI_` prefix and live in the same `.env` as the assistant.
 | `WIFI_SERVER_PORT` | `80` | Web server port (80 needed for OS captive detection) |
 | `WIFI_CONNECTIVITY_CHECK_INTERVAL_S` | `10` | Seconds between connectivity checks |
 | `WIFI_CONNECT_TIMEOUT_S` | `45` | Max wait for one connection attempt |
+| `WIFI_OFFLINE_CONFIRM_S` | `45` | How long the box must read offline *continuously* before the hotspot goes up (see below). `0` = onboard on the first offline reading |
 
 ---
 
@@ -120,7 +142,10 @@ uv sync --extra wifi --extra pi          # fastapi + uvicorn + jinja2, and Piper
 # 2. Captive-portal DNS hijack (makes the sign-in page pop up automatically)
 sudo cp deploy/nm-dnsmasq-redirect.conf \
         /etc/NetworkManager/dnsmasq-shared.d/redirect.conf
-sudo systemctl restart NetworkManager
+# No NetworkManager restart needed: NM spawns a fresh dnsmasq (with
+# --conf-dir=/etc/NetworkManager/dnsmasq-shared.d) each time it activates a
+# shared connection, so the drop-in is read when the hotspot comes up.
+# Restarting NM on a remote box only risks the connection you are using.
 
 # 3. Autostart the supervisor (runs as root: nmcli + dnsmasq + port 80)
 sudo cp deploy/wifi-connecting-service.service /etc/systemd/system/
@@ -171,4 +196,6 @@ uv run pytest
 | `nmcli not found` | Not on NetworkManager. Use Bookworm, or set `WIFI_BACKEND=mock` for dev. |
 | Permission denied binding port 80 | Service must run as root (the provided systemd unit does). |
 | "Невірний пароль" on a correct password | nmcli verifies internet after associating; a router with no WAN can read as `bad_password`/`no_internet`. Check the uplink. |
-| Hotspot won't start | Another process holds `wlan0`, or the adapter can't AP+STA at once. Check `nmcli dev status`. |
+| Hotspot won't start | Another process holds `wlan0`, or the adapter can't AP+STA at once. Check `nmcli dev status`, and `sudo iw list` for `* AP` under supported interface modes. |
+| Hotspot comes up on every boot | `WIFI_OFFLINE_CONFIRM_S=0`, or the box genuinely takes >45 s to associate. Raise the value; check the NM timeline with `journalctl -b -u NetworkManager`. |
+| Hotspot comes up and you lose SSH | Working as designed — the box thinks it is offline. Join `VoiceBox-Setup` and complete the form, or get physical access. Confirm the saved profile has `AUTOCONNECT=yes` (`nmcli -t -f NAME,AUTOCONNECT connection show`) so it rejoins after teardown. |
