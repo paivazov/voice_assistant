@@ -179,6 +179,7 @@ interleaves with the assistant at boot is in [`STARTUP.md`](STARTUP.md).
 |---------|--------------------|
 | PyAudio fails to build | `portaudio19-dev` missing → `sudo apt install portaudio19-dev`. |
 | No audio captured | Wrong ALSA device → check `arecord -l`, set default in `~/.asoundrc`. |
+| Captures pure silence (`Ambient RMS = 0.0`) while `arecord` works | PipeWire suspended the source under the running service → `sudo systemctl restart voice-assistant`. See [`STARTUP.md`](STARTUP.md). |
 | Choppy/glitchy speech | Run Piper output through a small playback buffer/queue; use a `-medium` not `-high` voice. |
 | Recording never stops | Tune `VAD_AGGRESSIVENESS` up and lower `SILENCE_HANGOVER_MS`. |
 | 401 from cloud | `API_TOKEN` mismatch with the gateway. |

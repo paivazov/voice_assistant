@@ -266,6 +266,7 @@ uv run pytest tests/test_startup.py
 |---|---|
 | Box never greets, log stuck on "still offline" | The gate is working; the box genuinely has no route to `CLOUD_URL`. Check `nmcli general` and that the gateway is listening on `0.0.0.0`, not `127.0.0.1`. |
 | Greeting plays but the assistant is deaf afterwards | Greeting and capture share the audio device. Confirm `arecord -l` sees the mic and the unit's `User=` is in the `audio` group. |
+| `Ambient RMS = 0.0` and every transcription empty, but `arecord -D default …` records fine | The service's capture stream went silent while PipeWire suspended or reassigned the source — seen after the box spent a long stretch restart-looping against a dead gateway. `sudo systemctl restart voice-assistant` restores it; check the ambient RMS in the restart's log to confirm. |
 | Greeting is skipped, log says "could not speak the greeting" | Piper model path wrong or voice missing — see `PIPER_MODEL` in `.env`. Non-fatal by design. |
 | Both services speak at once | The assistant was started with `STARTUP_WAIT_FOR_NETWORK=false`. Leave it `true` on a real box. |
 | Assistant restarts every few seconds | Not a startup issue — a cloud call is failing. `journalctl -u voice-assistant -n 50` shows the traceback before each restart. |
