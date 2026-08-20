@@ -21,7 +21,8 @@ why each design decision was made, and know exactly where to add or change thing
    - [llm/](#56-llm)
    - [tts/](#57-tts)
    - [assistant.py](#58-assistantpy)
-   - [\_\_main\_\_.py](#59-__main__py)
+   - [startup.py](#59-startuppy)
+   - [\_\_main\_\_.py](#510-__main__py)
 6. [Configuration reference](#6-configuration-reference)
 7. [Backend matrix](#7-backend-matrix)
 8. [Adding a new backend](#8-adding-a-new-backend)
@@ -99,9 +100,10 @@ voice_assistant/          ← installable Python package (the Pi client)
 │   └── gtts.py           ← GttsTTS    → gTTS → .mp3  (online fallback)
 │
 ├── assistant.py          ← Assistant, ConversationState, State, sentence assembler
+├── startup.py            ← boot gate: wait for connectivity, then greet (§5.9)
 └── __main__.py           ← DI wiring; program entry point
 
-wifi_connecting_service/  ← separate process: headless Wi-Fi onboarding (§5.10)
+wifi_connecting_service/  ← separate process: headless Wi-Fi onboarding (§5.11)
 ├── supervisor.py         ← Supervisor: connectivity monitor + lifecycle
 ├── server.py             ← FastAPI captive-portal app
 ├── network/              ← NetworkBackend ABC + nmcli / mock backends
@@ -110,12 +112,14 @@ wifi_connecting_service/  ← separate process: headless Wi-Fi onboarding (§5.1
 └── __main__.py           ← entry point (--server-only for UI dev)
 
 deploy/
-├── wifi-connecting-service.service ← systemd unit
+├── voice-assistant.service         ← systemd unit for the assistant
+├── wifi-connecting-service.service ← systemd unit for onboarding
 └── nm-dnsmasq-redirect.conf        ← captive-portal DNS-hijack drop-in
 
 docs/
 ├── ARCHITECTURE.md       ← this file (client-side)
 ├── RASPBERRY_PI.md       ← Pi 4 setup
+├── STARTUP.md            ← boot sequence: network gate + greeting
 ├── WIFI_SETUP.md         ← Wi-Fi onboarding service
 ├── ROADMAP.md
 └── IMPROVEMENT_PLAN.md
@@ -181,6 +185,14 @@ only after a trigger word) and barge-in (interrupt `SPEAKING` when VAD fires).
 After every message is added, `_trim()` removes the oldest entry until the total
 character count is within `settings.history_max_chars`.  This bounds the prompt
 size — and therefore LLM latency — regardless of how long the session runs.
+
+### Boot gate — coordination without IPC
+
+Two processes share one speaker: the assistant and `wifi_connecting_service`.
+Rather than a lock file or a socket, each reads the same connectivity signal and
+speaks only in its own window — the Wi-Fi service while offline, the assistant
+once online. `startup.preflight()` (§5.9) is the assistant's half: it blocks,
+silently, until the box is usable. See [`STARTUP.md`](STARTUP.md).
 
 ### Single settings singleton
 
@@ -524,7 +536,47 @@ incremented across calls without a class.
 
 ---
 
-### 5.9 `__main__.py`
+### 5.9 `startup.py`
+
+The **boot gate** — everything between "the box gets power" and "the box is
+listening". Full narrative in [`STARTUP.md`](STARTUP.md); this is the code map.
+
+| Function | Role |
+|---|---|
+| `needs_network()` | False only when STT *and* LLM are both local |
+| `gateway_endpoint()` | `CLOUD_URL` → `Endpoint(host, port)`; None if unset/malformed |
+| `tcp_reachable(ep, timeout)` | Raw TCP probe of the gateway |
+| `nm_connectivity()` | `nmcli -t -f CONNECTIVITY general == full`; None when nmcli can't answer |
+| `is_online()` | True if the gateway answers **or** NetworkManager says `full` |
+| `wait_for_network(probe)` | Blocks (silently) until online; `probe` injectable for tests |
+| `report_gateway_health()` | `GET /healthz`, **log only** — never blocks boot |
+| `preflight(probe)` | `wait_for_network()` then `report_gateway_health()` |
+| `greet(tts, player, text)` | Speaks `STARTUP_GREETING`; swallows every failure |
+
+**Why two connectivity signals.** The gateway's TCP port answering is
+definitive — it is the only host the assistant needs — and it keeps a
+LAN-hosted gateway working on a network with no internet uplink, where
+NetworkManager reports `limited`. Falling back to NetworkManager's own verdict
+uses the *exact* check `wifi_connecting_service/network/nmcli.py` makes, so the
+two processes can never disagree about "online".
+
+**Why the gate is silent.** While it waits, `wifi_connecting_service` owns the
+speaker: hotspot up, Ukrainian prompt playing, captive portal served. A
+"hello, I'm booting" over the top of that is noise. The greeting means *usable*,
+not *powered* — which is also why it is spoken after the recorder exists, not
+before.
+
+**Why it runs before the composition root builds anything.** A box waiting for
+onboarding holds no PyAudio stream and no Piper model in RAM — this matters on
+a Pi 3 with ~900 MB.
+
+**Coordination without IPC.** No lock file, no socket, no shared state between
+the two units. They agree because they read the same signal, and their speech
+windows are complementary.
+
+---
+
+### 5.10 `__main__.py`
 
 The **composition root** — the only file that imports concrete backend classes.
 
@@ -533,14 +585,18 @@ Startup sequence:
 1. `_setup_logging()` — configure `logging.basicConfig`.
 2. `_check_config()` — validate that cloud credentials exist if any cloud
    backend is selected; exit 1 if not.
-3. Build `httpx.Client` only when at least one cloud backend is needed.
-4. Try `WebRtcVad`; fall back to `RmsVad` if import fails.
-5. `_build_stt()` — `LocalWhisperSTT` or `CloudWhisperSTT`.
-6. `_build_llm()` — `LocalOllamaLLM` or `OllamaHttpLLM`.
-7. TTS: `PiperTTS` if `PIPER_MODEL` set and loadable, else `GttsTTS`.
-8. `PlaybackQueue()`.
-9. `Assistant(recorder, stt, llm, tts, player).run()`.
-10. `http.close()` in `finally`.
+3. `startup.preflight()` — **blocks while the box is offline** (§5.9), then logs
+   gateway health. A `KeyboardInterrupt` here exits 0 rather than tracebacking.
+4. Build `httpx.Client` only when at least one cloud backend is needed.
+5. Try `WebRtcVad`; fall back to `RmsVad` if import fails.
+6. `_build_stt()` — `LocalWhisperSTT` or `CloudWhisperSTT`.
+7. `_build_llm()` — `LocalOllamaLLM` or `OllamaHttpLLM`.
+8. TTS: `PiperTTS` if `PIPER_MODEL` set and loadable, else `GttsTTS`.
+9. `PlaybackQueue()`.
+10. `startup.greet(tts, player)` — the first words the user hears, spoken only
+    once every backend is loaded so it truthfully means "ready to listen".
+11. `Assistant(recorder, stt, llm, tts, player).run()`.
+12. `http.close()` in `finally`.
 
 **To swap a backend for a specific run:**
 
@@ -554,7 +610,7 @@ WHISPER_MODEL=base USE_LOCAL_STT=true uv run python -m voice_assistant
 
 ---
 
-### 5.10 `wifi_connecting_service/` (separate process)
+### 5.11 `wifi_connecting_service/` (separate process)
 
 A standalone onboarding service — its own `python -m wifi_connecting_service`
 process and systemd unit — that gets a headless box onto Wi-Fi. It follows the
@@ -610,6 +666,12 @@ They are documented inline; this table is a quick reference.
 | `CHUNK` | int | `480` | `AudioRecorder`, VAD frame size |
 | `CHANNELS` | int | `1` | `AudioRecorder` |
 | `HISTORY_MAX_CHARS` | int | `8000` | `ConversationState` |
+| `SYSTEM_PROMPT` | str | `""` | `ConversationState` |
+| `STARTUP_GREETING` | str | `"Привіт! Про що поговоримо?"` | `startup.greet` |
+| `STARTUP_WAIT_FOR_NETWORK` | bool | `true` | `startup.wait_for_network` |
+| `STARTUP_NETWORK_TIMEOUT_S` | float | `0.0` | `startup.wait_for_network` (0 = forever) |
+| `STARTUP_PROBE_INTERVAL_S` | float | `5.0` | `startup.wait_for_network` |
+| `STARTUP_PROBE_TIMEOUT_S` | float | `3.0` | `startup.is_online`, `report_gateway_health` |
 
 ---
 
@@ -697,11 +759,12 @@ the Whisper model size and LLM speed.
 |---|---|---|
 | Wake word | Always recording | `openWakeWord` in Phase 5 |
 | Barge-in | Cannot interrupt playback | VAD-during-playback in Phase 5 |
-| Network reliability | No retry / reconnect | Backoff + SSE reconnect in Phase 4 |
-| Offline fallback | Crash if cloud unreachable | Pre-rendered "I'm offline" clip in Phase 4 |
+| Network reliability | No in-loop retry; a failed cloud call exits and systemd restarts into the boot gate | Backoff + SSE reconnect in Phase 4 |
+| Offline fallback | Boot gate waits silently for onboarding; a drop mid-turn still ends the process | Spoken "I'm offline" clip in Phase 4 |
 | History persistence | Lost on restart | SQLite in Phase 7 |
 | History trimming | Character budget only | Token-budget + summarisation in Phase 7 |
 | Language | Ukrainian default only | Config-driven end-to-end locale in Phase 7 |
 | Sentence splitter | Simple punctuation regex | More robust NLP boundary detection |
 | TTS temp files | Accumulate in `/tmp/` | Cleanup after playback |
+| Cold-boot latency | ~90 s to the greeting; ~69 s of it is PortAudio's first `open()` while the USB mic and PipeWire settle (0.4 s warm) | Investigate device-ready gating before opening the stream |
 | Gateway auth | Bearer token only | Could add mutual TLS or IP allow-list |

@@ -30,6 +30,14 @@ TTS selection
 -------------
 * If ``PIPER_MODEL`` is set → ``PiperTTS`` (offline, low-latency, Ukrainian).
 * Otherwise → ``GttsTTS`` (online, logs a warning).
+
+Boot sequence
+-------------
+``startup.preflight()`` runs before anything is built and blocks while the box
+is offline, so ``wifi_connecting_service`` can onboard the user over the shared
+speaker without being talked over.  ``startup.greet()`` then speaks the first
+words once every backend is loaded.  See ``voice_assistant/startup.py`` and
+``docs/STARTUP.md``.
 """
 
 from __future__ import annotations
@@ -53,6 +61,7 @@ from .llm.ollama_local import LocalOllamaLLM
 from .tts.piper import PiperTTS
 from .tts.gtts import GttsTTS
 from .assistant import Assistant
+from . import startup
 
 
 def _setup_logging() -> None:
@@ -126,6 +135,16 @@ def main() -> None:
     if not _check_config():
         sys.exit(1)
 
+    # ── Boot gate ─────────────────────────────────────────────────────────────
+    # Blocks while the box is offline so wifi_connecting_service can raise its
+    # hotspot and talk the user through onboarding without us over-speaking it.
+    # Runs before any backend is built: no mic stream, no Piper model in RAM.
+    try:
+        startup.preflight()
+    except KeyboardInterrupt:
+        log.info("Interrupted while waiting for connectivity — exiting.")
+        sys.exit(0)
+
     # ── HTTP client (only created when cloud backends are needed) ─────────────
     needs_cloud = not settings.use_local_stt or not settings.use_local_llm
     http: Optional[httpx.Client] = None
@@ -168,6 +187,11 @@ def main() -> None:
 
     # ── Playback queue ────────────────────────────────────────────────────────
     player = PlaybackQueue()
+
+    # ── Greeting ──────────────────────────────────────────────────────────────
+    # Everything is loaded and the box is online, so this doubles as the "ready
+    # to listen" signal the user would otherwise have no way to hear.
+    startup.greet(tts, player)
 
     # ── Run ───────────────────────────────────────────────────────────────────
     assistant = Assistant(recorder, stt, llm, tts, player)

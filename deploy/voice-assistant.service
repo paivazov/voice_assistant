@@ -1,0 +1,68 @@
+# systemd unit for the voice assistant.
+#
+# Install on the Raspberry Pi:
+#   sudo cp deploy/voice-assistant.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now voice-assistant
+#
+# Adjust User / WorkingDirectory / ExecStart to match where the repo is checked
+# out and where the uv venv lives.
+#
+# Boot ordering — why NOT network-online.target
+# ---------------------------------------------
+# A box that has never been onboarded never reaches network-online.target, so
+# ordering on it would keep the assistant dead exactly when the user needs to
+# hear it.  voice_assistant/startup.py does the waiting in-process instead:
+# the unit starts immediately and blocks *silently* until
+# wifi-connecting-service has brought the box online, then speaks its greeting.
+#
+# Wants= (not Requires=) the Wi-Fi service: enabling the assistant pulls the
+# onboarding service in, but a box without it installed still starts.
+
+[Unit]
+Description=VoiceBox voice assistant
+After=network.target sound.target wifi-connecting-service.service
+Wants=network.target wifi-connecting-service.service
+
+[Service]
+Type=simple
+User=pi
+# aplay/arecord need the audio group.
+SupplementaryGroups=audio
+WorkingDirectory=/home/pi/voice_assistant
+# .env and a relative PIPER_MODEL path are both resolved from WorkingDirectory.
+Environment=PYTHONUNBUFFERED=1
+
+# Audio: on Raspberry Pi OS Desktop, PipeWire runs in the *user* session and
+# ALSA's "default" PCM routes through it.  A system-scope service has no user
+# session, so "default" falls through to the raw hw device, which rejects
+# 16 kHz capture:  OSError: [Errno -9997] Invalid sample rate.
+# Exporting the session socket fixes it.  The UID is computed here rather than
+# with systemd's %U specifier, which expands to 0 for system units regardless
+# of User= (checked on systemd 252 / Bookworm).  `id -u` runs after the drop to
+# User=, so it is always right; `exec` keeps python as the main PID so
+# Type=simple and KillSignal= still apply to it.
+#
+# Requires the user session to exist at boot with nobody logged in:
+#     sudo loginctl enable-linger pi
+#
+# Harmless on Raspberry Pi OS Lite, where there is no PipeWire and ALSA's
+# "default" is the hw device already.
+ExecStart=/bin/sh -c 'export XDG_RUNTIME_DIR="/run/user/$(id -u)"; \
+    export PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"; \
+    exec /home/pi/voice_assistant/.venv/bin/python -m voice_assistant'
+
+# Restart=always is the network-drop recovery path: a cloud call on a dropped
+# link raises, the process exits, and systemd drops us back into preflight(),
+# which waits for the Wi-Fi service to re-onboard the box.
+Restart=always
+RestartSec=5
+
+# The assistant treats SIGINT as its clean-shutdown signal (drains playback,
+# releases the mic).  During SPEAKING the first SIGINT only stops the reply, so
+# give systemd room to escalate to SIGKILL rather than hanging the stop.
+KillSignal=SIGINT
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

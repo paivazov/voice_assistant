@@ -166,6 +166,10 @@ VAD_AGGRESSIVENESS=2
 | `SILENCE_HANGOVER_MS` | `700` | Non-speech ms before utterance ends |
 | `MAX_UTTERANCE_S` | `15` | Hard cap on utterance length |
 | `HISTORY_MAX_CHARS` | `8000` | Conversation history budget (chars) |
+| `STARTUP_GREETING` | `Привіт! Про що поговоримо?` | Spoken when the assistant is ready; empty = silent |
+| `STARTUP_WAIT_FOR_NETWORK` | `true` | Block at boot until the box is online |
+| `STARTUP_NETWORK_TIMEOUT_S` | `0` | Give up waiting after N s (`0` = never) |
+| `STARTUP_PROBE_INTERVAL_S` | `5` | Seconds between connectivity probes |
 
 ---
 
@@ -199,32 +203,38 @@ Press **Ctrl-C** to stop.
 
 ## Autostart on Raspberry Pi
 
-```bash
-sudo nano /etc/systemd/system/voice_assistant.service
-```
-
-```ini
-[Unit]
-Description=Voice Assistant
-After=network-online.target sound.target
-Wants=network-online.target
-
-[Service]
-User=pi
-WorkingDirectory=/home/pi/voice_assistant
-ExecStart=/home/pi/.local/bin/uv run python -m voice_assistant
-Restart=on-failure
-RestartSec=3
-
-[Install]
-WantedBy=multi-user.target
-```
+Both systemd units ship in `deploy/`:
 
 ```bash
+cd /home/pi/voice_assistant
+sudo cp deploy/voice-assistant.service deploy/wifi-connecting-service.service \
+        /etc/systemd/system/
+
+# The units ship with User=pi and /home/pi/voice_assistant paths — fix them if
+# your checkout lives elsewhere:
+sudo sed -i 's#/home/pi/voice_assistant#'"$PWD"'#g' \
+    /etc/systemd/system/voice-assistant.service \
+    /etc/systemd/system/wifi-connecting-service.service
+sudo sed -i "s/^User=pi$/User=$USER/" /etc/systemd/system/voice-assistant.service
+
+# Audio runs through the user session's PipeWire, which must exist at boot
+# with nobody logged in:
+sudo loginctl enable-linger "$USER"
+
 sudo systemctl daemon-reload
-sudo systemctl enable --now voice_assistant
-journalctl -u voice_assistant -f   # live logs
+sudo systemctl enable --now wifi-connecting-service voice-assistant
+journalctl -u voice-assistant -u wifi-connecting-service -f   # live logs
 ```
+
+On boot the assistant runs a **startup gate**: it waits silently until the box
+is online — letting the Wi-Fi onboarding service raise its hotspot and talk the
+user through setup over the same speaker — then speaks
+*"Привіт! Про що поговоримо?"* and starts listening.
+
+Because of that gate the unit orders on `network.target`, **not** the usual
+`network-online.target` (a box that has never been onboarded never reaches it).
+Full sequence, config keys, and log samples:
+[`docs/STARTUP.md`](docs/STARTUP.md).
 
 ---
 
@@ -260,6 +270,7 @@ Full install (systemd unit + captive-portal DNS drop-in) is in
 | 401 from cloud | `API_TOKEN` mismatch — verify it matches the server's `API_TOKEN` |
 | Choppy / no speech output | On Linux, ensure `mpg123` (`sudo apt install mpg123`) or `ffmpeg` is installed |
 | Long pause before first word | SSE streaming is working but TTS is slow — try a lighter Piper voice (`-medium`) |
+| No greeting, log says "still offline" | The boot gate is waiting for the Wi-Fi service — see [`docs/STARTUP.md`](docs/STARTUP.md) |
 
 ---
 
@@ -285,6 +296,7 @@ voice_assistant/        ← Python package (the assistant client)
     piper.py            ← PiperTTS (offline, [pi] extra)
     gtts.py             ← GttsTTS (online fallback)
   assistant.py          ← orchestrator: state machine + sentence assembler
+  startup.py            ← boot gate: wait for network, then greet
   __main__.py           ← dependency wiring, entrypoint
 
 wifi_connecting_service/  ← Wi-Fi onboarding service (captive portal)
@@ -295,12 +307,14 @@ wifi_connecting_service/  ← Wi-Fi onboarding service (captive portal)
   __main__.py           ← entrypoint (--server-only for UI dev)
 
 deploy/
+  voice-assistant.service         ← systemd unit for the assistant
   wifi-connecting-service.service ← systemd unit for the onboarding service
   nm-dnsmasq-redirect.conf        ← captive-portal DNS-hijack drop-in
 
 docs/
   ARCHITECTURE.md       ← deep-dive for contributors
   RASPBERRY_PI.md       ← Pi 4 setup guide
+  STARTUP.md            ← boot sequence: network gate + greeting
   CONNECTING_TO_PI.md   ← SSH access to the sandbox Pi
   WIFI_SETUP.md         ← Wi-Fi onboarding service guide
   ROADMAP.md            ← phased development plan

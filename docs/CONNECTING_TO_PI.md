@@ -71,7 +71,46 @@ rsync -av --exclude .venv ./ pi:~/Desktop/voice_assistant/
 The Pi's `.env` is **not** in git (`.gitignore` covers `.env`), so it survives
 `git pull` and must be edited on the device.
 
-## 3. Troubleshooting
+## 3. Deploying an update
+
+The Pi is a normal git checkout, so a deploy is a pull plus a restart:
+
+```bash
+ssh pi 'cd ~/Desktop/voice_assistant && git pull --ff-only'
+ssh pi 'sudo systemctl restart voice-assistant'
+ssh pi 'journalctl -u voice-assistant -f'      # watch it come back up
+```
+
+If the checkout has drifted (files edited on the device, or an earlier `rsync`
+deploy), reset it to the branch — untracked files and `.env` are left alone:
+
+```bash
+ssh pi 'cd ~/Desktop/voice_assistant && git fetch origin && git reset --hard origin/feature/mvp'
+```
+
+When the change touches `deploy/*.service`, the unit has to be reinstalled —
+`git pull` only updates the copy in the repo, not the one systemd reads:
+
+```bash
+ssh pi 'cd ~/Desktop/voice_assistant && \
+  sudo cp deploy/voice-assistant.service /etc/systemd/system/ && \
+  sudo sed -i "s#/home/pi/voice_assistant#$PWD#g" /etc/systemd/system/voice-assistant.service && \
+  sudo sed -i "s/^User=pi\$/User=$USER/"          /etc/systemd/system/voice-assistant.service && \
+  sudo systemctl daemon-reload && sudo systemctl restart voice-assistant'
+```
+
+A healthy restart logs the boot gate within a second or two:
+
+```
+INFO voice_assistant.startup: Startup: already online.
+INFO voice_assistant.startup: Startup: gateway healthy — {...}
+INFO voice_assistant.startup: Startup: greeting — 'Привіт! Про що поговоримо?'
+```
+
+See [`STARTUP.md`](STARTUP.md) for what each line means and what a *waiting*
+box looks like.
+
+## 4. Troubleshooting
 
 | Symptom | Cause and fix |
 |---|---|

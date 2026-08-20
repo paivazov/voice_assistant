@@ -111,28 +111,38 @@ transcript → LLM tokens stream back → Piper speaks the reply sentence-by-sen
 
 ## 8. Autostart on boot (systemd)
 
-`/etc/systemd/system/voice_assistant.service`:
-```ini
-[Unit]
-Description=Voice Assistant
-After=network-online.target sound.target
-Wants=network-online.target
+The unit ships in the repo — don't hand-write one:
 
-[Service]
-User=pi
-WorkingDirectory=/home/pi/voice_assistant
-ExecStart=/home/pi/.local/bin/uv run python -m voice_assistant
-Restart=on-failure
-RestartSec=3
-
-[Install]
-WantedBy=multi-user.target
-```
 ```bash
+cd /home/pi/voice_assistant
+sudo cp deploy/voice-assistant.service /etc/systemd/system/
+
+# The unit ships with User=pi and /home/pi/voice_assistant paths — fix them if
+# your checkout lives elsewhere:
+sudo sed -i 's#/home/pi/voice_assistant#'"$PWD"'#g' /etc/systemd/system/voice-assistant.service
+sudo sed -i "s/^User=pi$/User=$USER/"               /etc/systemd/system/voice-assistant.service
+
+# Raspberry Pi OS Desktop runs PipeWire in the *user* session and ALSA's
+# "default" PCM routes through it.  Lingering keeps that session alive at boot
+# with nobody logged in; without it the mic open fails with
+# "OSError: [Errno -9997] Invalid sample rate".
+sudo loginctl enable-linger "$USER"
+
 sudo systemctl daemon-reload
-sudo systemctl enable --now voice_assistant
-journalctl -u voice_assistant -f      # watch logs
+sudo systemctl enable --now voice-assistant
+journalctl -u voice-assistant -f      # watch logs
 ```
+
+On start the assistant runs its **boot gate** (`voice_assistant/startup.py`):
+it waits — silently — until the box is online, so the Wi-Fi onboarding service
+(step 9) can talk the user through setup over the same speaker without being
+overspoken. Once online it speaks *"Привіт! Про що поговоримо?"* and starts
+listening.
+
+That is also why the unit orders on `network.target` rather than the usual
+`network-online.target`: a box that has never been onboarded never reaches
+`network-online.target`. Full sequence, config keys, and log samples are in
+[`STARTUP.md`](STARTUP.md).
 
 ---
 
@@ -158,7 +168,8 @@ sudo systemctl enable --now wifi-connecting-service
 ```
 
 Set `PIPER_MODEL` in `.env` so the offline prompt can be spoken. Full details,
-config keys, and troubleshooting are in [`WIFI_SETUP.md`](WIFI_SETUP.md).
+config keys, and troubleshooting are in [`WIFI_SETUP.md`](WIFI_SETUP.md); how it
+interleaves with the assistant at boot is in [`STARTUP.md`](STARTUP.md).
 
 ---
 
@@ -173,3 +184,5 @@ config keys, and troubleshooting are in [`WIFI_SETUP.md`](WIFI_SETUP.md).
 | 401 from cloud | `API_TOKEN` mismatch with the gateway. |
 | Long pause before reply | Confirm SSE streaming is on and TTS is incremental (per sentence), not buffered. |
 | High CPU / thermal throttle | Add a heatsink/fan; keep STT+LLM off the Pi (they are, by design). |
+| `Invalid sample rate` only under systemd | The service can't reach the user session's PipeWire → `sudo loginctl enable-linger <user>`. See [`STARTUP.md`](STARTUP.md). |
+| ~90 s of silence after a cold boot before the greeting | USB mic enumeration + PipeWire settling inside PortAudio's first `open()`. Expected; see [`STARTUP.md`](STARTUP.md). |

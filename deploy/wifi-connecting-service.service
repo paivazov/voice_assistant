@@ -8,11 +8,17 @@
 # Runs as root: needs nmcli (NetworkManager), the dnsmasq drop-in, and to bind
 # port 80 for captive-portal auto-detection.  Adjust WorkingDirectory / paths
 # to match where the repo is checked out and where the uv venv lives.
+#
+# Runs alongside voice-assistant.service, not before it: this unit owns the
+# speaker only while the box is offline, and the assistant's startup gate
+# (voice_assistant/startup.py) keeps it silent for exactly that window.  See
+# docs/STARTUP.md.
 
 [Unit]
 Description=VoiceBox Wi-Fi onboarding (captive portal)
 After=NetworkManager.service
 Wants=NetworkManager.service
+Before=voice-assistant.service
 
 [Service]
 Type=simple

@@ -22,7 +22,7 @@ uv run python -m voice_assistant  # run the assistant (cloud mode by default)
 # Full local dev mode — no cloud required (needs Ollama running locally):
 USE_LOCAL_LLM=true USE_LOCAL_STT=true uv run python -m voice_assistant
 
-uv run pytest                     # tests for the Wi-Fi onboarding service
+uv run pytest                     # tests: startup gate + Wi-Fi onboarding service
 ```
 
 Copy `.env.example` to `.env` and configure before running.
@@ -52,8 +52,17 @@ voice_assistant/
     gtts.py            ← GttsTTS (online fallback)
   assistant.py         ← orchestrator, IDLE→LISTENING→THINKING→SPEAKING state machine,
                          sentence assembler for incremental TTS
+  startup.py           ← boot gate: block (silently) until online, then greet
   __main__.py          ← DI wiring; selects backends from config flags
 ```
+
+**Boot sequence.** `startup.preflight()` runs before any backend is built and
+blocks while the box is offline, so `wifi_connecting_service` can raise its
+hotspot and speak its prompt over the shared speaker without being overspoken;
+`startup.greet()` then says "Привіт! Про що поговоримо?" once everything is
+loaded. The systemd unit (`deploy/voice-assistant.service`) therefore orders on
+`network.target`, **not** `network-online.target` — a box that has never been
+onboarded never reaches the latter. See `docs/STARTUP.md`.
 
 **STT / LLM backend selection** (configured via `.env` or environment variables):
 
@@ -79,4 +88,5 @@ The same strategy pattern applies: `network/base.py` defines `NetworkBackend`,
 with `nmcli.py` (real, on the Pi) and `mock.py` (laptop dev) implementations
 selected by `WIFI_BACKEND`. Config is `WifiSettings` (`WIFI_*` keys, shared
 `.env`). Runs as a separate `python -m wifi_connecting_service` process / systemd
-unit. See `docs/WIFI_SETUP.md`.
+unit. See `docs/WIFI_SETUP.md`, and `docs/STARTUP.md` for how the two services
+interleave at boot.

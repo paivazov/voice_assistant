@@ -166,6 +166,42 @@ class Settings(BaseSettings):
         ),
     )
 
+    # ── Startup orchestration (see voice_assistant/startup.py) ────────────────
+    startup_greeting: str = Field(
+        default="Привіт! Про що поговоримо?",
+        description=(
+            "Spoken once the assistant is ready to listen.  "
+            "Set to an empty string to start silently."
+        ),
+    )
+    startup_wait_for_network: bool = Field(
+        default=True,
+        description=(
+            "If True, block at startup until the box is online, letting the "
+            "Wi-Fi onboarding service connect it first.  Set False to start "
+            "immediately regardless of connectivity."
+        ),
+    )
+    startup_network_timeout_s: float = Field(
+        default=0.0,
+        ge=0,
+        description=(
+            "Give up waiting for connectivity after this many seconds and start "
+            "anyway.  0 (default) waits indefinitely — the right behaviour for "
+            "an appliance that is useless offline."
+        ),
+    )
+    startup_probe_interval_s: float = Field(
+        default=5.0,
+        gt=0,
+        description="Seconds between connectivity probes while waiting at startup.",
+    )
+    startup_probe_timeout_s: float = Field(
+        default=3.0,
+        gt=0,
+        description="Timeout for a single connectivity / gateway-health probe.",
+    )
+
 
 # Singleton — import this everywhere instead of instantiating Settings yourself.
 settings = Settings()

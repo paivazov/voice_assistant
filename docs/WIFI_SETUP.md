@@ -23,6 +23,9 @@ If it is **not**, it:
 If the box is already online at boot, the service stays quiet and the voice
 assistant starts normally.
 
+The assistant's side of this handshake — waiting silently while onboarding is in
+progress, then greeting the user — lives in [`STARTUP.md`](STARTUP.md).
+
 ---
 
 ## Flow
@@ -77,6 +80,7 @@ wifi_connecting_service/
   static/{styles.css, app.js}
 deploy/
   wifi-connecting-service.service   ← systemd unit
+  voice-assistant.service           ← the assistant's unit (ordered after this one)
   nm-dnsmasq-redirect.conf          ← DNS-hijack drop-in
 ```
 
@@ -125,8 +129,11 @@ sudo systemctl enable --now wifi-connecting-service
 journalctl -u wifi-connecting-service -f   # live logs
 ```
 
-The assistant unit keeps `After=network-online.target`, so on a fresh box it
-waits until this service brings Wi-Fi up.
+The assistant runs as its own unit alongside this one. It does **not** order on
+`network-online.target` — a box that has never been onboarded never reaches it.
+Instead `voice_assistant/startup.py` blocks in-process until this service has
+brought Wi-Fi up, staying silent so the two never speak over each other. See
+[`STARTUP.md`](STARTUP.md).
 
 ---
 

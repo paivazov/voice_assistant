@@ -35,8 +35,13 @@ All foundation work is done and lives in the `voice_assistant/` package:
 
 ## Phase 4 — Reliability & ops (2 days)
 - Retries with backoff; SSE reconnect; spoken offline fallback. 🛡
-- `/healthz` checks (GPU visible, model loaded). 🛡
-- systemd units both ends with `Restart=on-failure`; `journalctl` logging. 🛡
+- ✅ `/healthz` checked at startup and logged (gateway down is reported
+  distinctly from "no network"). 🛡
+- ✅ systemd units for both Pi services (`deploy/*.service`), `Restart=always`,
+  `journalctl` logging. 🛡
+- ✅ Startup orchestrator (`voice_assistant/startup.py`): boot gate that waits
+  for connectivity before starting, greets when ready, and doubles as the
+  network-drop recovery path. See `docs/STARTUP.md`. 🛡
 - Basic per-stage latency metrics logged for tuning. 🛡⚡
 
 **Done when:** it survives network blips and reboots without manual steps.
@@ -83,8 +88,13 @@ All foundation work is done and lives in the `voice_assistant/` package:
 
 ## Phase 4 — Reliability & ops (2 days)
 - Retries with backoff; SSE reconnect; spoken offline fallback. 🛡
-- `/healthz` checks (GPU visible, model loaded). 🛡
-- systemd units both ends with `Restart=on-failure`; `journalctl` logging. 🛡
+- ✅ `/healthz` checked at startup and logged (gateway down is reported
+  distinctly from "no network"). 🛡
+- ✅ systemd units for both Pi services (`deploy/*.service`), `Restart=always`,
+  `journalctl` logging. 🛡
+- ✅ Startup orchestrator (`voice_assistant/startup.py`): boot gate that waits
+  for connectivity before starting, greets when ready, and doubles as the
+  network-drop recovery path. See `docs/STARTUP.md`. 🛡
 - Basic metrics (per-stage latency) logged for tuning. 🛡⚡
 
 **Done when:** it survives network blips and reboots without manual steps.
