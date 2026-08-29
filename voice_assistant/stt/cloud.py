@@ -1,8 +1,9 @@
 """
-Cloud STT backend — calls ``POST /transcribe`` on the DigitalOcean gateway.
+Cloud STT backend — calls ``POST /transcribe`` on the cloud gateway.
 
-The gateway runs faster-whisper on a GPU (large-v3, int8_float16) so
-transcription takes < 1 s instead of minutes on a Pi CPU.
+The gateway forwards the upload to a hosted Whisper API, so transcription takes
+under a second instead of minutes on a Pi CPU — and the gateway itself needs no
+GPU and no resident model.
 
 The caller (``__main__``) provides a shared ``httpx.Client`` instance with
 keep-alive and the bearer token pre-set in its headers, which avoids a

@@ -1,22 +1,38 @@
 """
-Streaming LLM client — calls ``POST /chat`` (SSE) on the DigitalOcean gateway.
+Streaming LLM client — calls ``POST /chat`` (SSE) on the cloud gateway.
 
-The gateway forwards the request to ``ollama /api/chat`` with ``stream=true``
-and re-emits each NDJSON chunk as an SSE ``data:`` line:
+The gateway re-emits its upstream provider's token stream as SSE ``data:``
+lines in this envelope:
 
-    data: {"model":"aya-expanse:8b","message":{"role":"assistant","content":"Привіт"},"done":false}
-    data: {"model":"aya-expanse:8b","message":{"role":"assistant","content":"!"},"done":false}
-    data: {"model":"aya-expanse:8b","done":true,"done_reason":"stop",...}
+    data: {"message":{"role":"assistant","content":"Привіт"},"done":false}
+    data: {"message":{"role":"assistant","content":"!"},"done":false}
+    data: {"done":true,"done_reason":"stop"}
 
-This client parses the SSE stream and yields each non-empty content fragment
-so the caller can assemble sentences for incremental TTS.
+This client parses that stream and yields each non-empty content fragment so the
+caller can assemble sentences for incremental TTS.
+
+Naming note
+-----------
+The envelope above is Ollama's NDJSON shape, which is where the class name comes
+from.  The gateway no longer runs Ollama — it proxies a hosted provider — but the
+format was kept deliberately: it is the contract between Pi and gateway, and
+holding it fixed meant the provider could change with **no code change on the
+device**.  The name describes the wire format, not the backend.
+
+Termination
+-----------
+The loop below exits only on ``done``, and the stream is opened with
+``read=None`` — no read timeout.  The gateway therefore guarantees a terminating
+``done`` event even when its upstream fails; see ``docs/ARCHITECTURE.md`` §7 in
+the backend repo.  Do not relax that guarantee on either side without also giving
+this loop a timeout, or a provider hiccup will wedge the assistant in THINKING.
 
 Latency note
 ------------
-First tokens from an 8B model on an H100/A100 arrive in ~200–400 ms after the
-request hits the GPU.  With SSE streaming and a sentence assembler, the user
-hears the first spoken sentence ~1–2 s after end-of-speech — versus 8–15 s
-with a buffered (non-streaming) approach.
+First tokens arrive ~200–500 ms after the request reaches the provider.  With SSE
+streaming and a sentence assembler, the user hears the first spoken sentence
+~1–2 s after end-of-speech — versus 8–15 s with a buffered (non-streaming)
+approach.
 """
 
 from __future__ import annotations

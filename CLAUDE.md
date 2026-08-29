@@ -4,10 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-A voice assistant targeting Raspberry Pi 4: mic → cloud STT (GPU Whisper) →
-streaming LLM (Ollama, SSE) → local TTS (Piper, Ukrainian) → speaker.
-Heavy compute (STT + LLM) runs on a DigitalOcean GPU droplet; the Pi handles
-audio I/O, VAD, and Piper TTS only.
+A voice assistant targeting Raspberry Pi 4: mic → cloud STT (hosted Whisper) →
+streaming LLM (hosted, SSE) → local TTS (Piper, Ukrainian) → speaker.
+STT and LLM are reached through a thin gateway on a small always-on droplet,
+which forwards to hosted APIs (Groq Whisper, OpenRouter) and holds the provider
+keys off the device; the Pi handles audio I/O, VAD, and Piper TTS only.
 
 ## Commands
 
@@ -76,6 +77,10 @@ onboarded never reaches the latter. See `docs/STARTUP.md`.
 `CLOUD_URL` and `API_TOKEN` are only required when at least one cloud backend is active.
 
 The cloud backend lives in the separate `voice_assistant_backend_service` project.
+It runs no models of its own — it proxies hosted APIs — so it needs no GPU. The
+SSE envelope it speaks is Ollama-shaped for historical reasons and is treated as
+a fixed contract, which is why `OllamaHttpLLM` keeps its name and why the
+provider can change without touching the Pi.
 See `docs/RASPBERRY_PI.md` for Pi setup.
 
 ### `wifi_connecting_service/` package
