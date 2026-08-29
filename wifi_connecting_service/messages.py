@@ -9,28 +9,26 @@ translated easily.
 from __future__ import annotations
 
 
-def offline_prompt(hotspot_ssid: str, hotspot_password: str) -> str:
+def offline_prompt(hotspot_ssid_spoken: str) -> str:
     """Spoken when the box is offline and the hotspot has just come up.
 
-    Played with offline Piper TTS — there is no internet at this point.  The
-    hotspot password is spoken too: the speaker is the only channel left when
-    the box is offline, so a user who does not know it cannot get in at all.
+    Played with offline Piper TTS — there is no internet at this point.
+
+    Takes the *spoken* rendering of the SSID, not the SSID itself.  The
+    Ukrainian voice is character-level and its alphabet is lowercase Cyrillic
+    plus punctuation, so a literal "VoiceBox-Setup" — and the "wi-fi" that used
+    to be in this very string — is dropped from the audio entirely.  Everything
+    spoken here must be Cyrillic; see ``WifiSettings.hotspot_ssid_spoken``.
+
+    The password is deliberately not read out — the same phoneme gap makes it
+    unintelligible, so the prompt points at the manual instead.
     """
     return (
-        "Для роботи колонки під'єднайте, будь ласка, до wi-fi. "
-        f"Для підключення під'єднайтесь до мережі {hotspot_ssid}, "
-        f"пароль {_spell_out(hotspot_password)}, "
+        "Для роботи колонки під'єднайте, будь ласка, до вай-фай. "
+        f"Для підключення під'єднайтесь до мережі {hotspot_ssid_spoken}, "
+        "пароль вказано в інструкції, "
         "та введіть дані для входу."
     )
-
-
-def _spell_out(password: str) -> str:
-    """Space out a password so Piper reads it character by character.
-
-    Without this, "voicebox123" is read as a word plus "сто двадцять три" —
-    unusable for typing it back in.
-    """
-    return " ".join(password)
 
 
 # Spoken after a verified connection, just before tearing down the hotspot.

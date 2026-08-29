@@ -42,11 +42,23 @@ class WifiSettings(BaseSettings):
         default="VoiceBox-Setup",
         description="SSID broadcast by the onboarding hotspot.",
     )
+    hotspot_ssid_spoken: str = Field(
+        default="Войс Бокс Сетап",
+        description=(
+            "How the SSID is pronounced in the spoken prompt.  The Ukrainian "
+            "Piper voice is character-level over a lowercase-Cyrillic alphabet, "
+            "so the literal Latin SSID is dropped from the audio entirely; this "
+            "is spoken instead.  Must be Cyrillic, and should still be "
+            "recognisable as the SSID the user sees on screen."
+        ),
+    )
     hotspot_password: str = Field(
         default="voicebox123",
         description=(
-            "Hotspot password, spoken aloud in the onboarding prompt.  Must be "
-            "at least 8 characters (WPA requirement).  Do NOT leave this empty: "
+            "Hotspot password.  Not spoken aloud — the Ukrainian voice has no "
+            "phonemes for Latin letters or digits, so the prompt points at the "
+            "manual instead.  Must be at least 8 characters (WPA requirement), "
+            "and must NOT be empty: "
             "`nmcli dev wifi hotspot` cannot create an open AP, so with no "
             "password it generates a random PSK that only exists in the "
             "NetworkManager profile — nobody can join without console access to "

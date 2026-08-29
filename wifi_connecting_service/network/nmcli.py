@@ -165,25 +165,63 @@ class NmcliBackend(NetworkBackend):
     # ── Hotspot ───────────────────────────────────────────────────────────────
 
     def start_hotspot(self) -> None:
-        args = [
-            "nmcli",
-            "dev",
-            "wifi",
-            "hotspot",
-            "ifname",
-            self._iface,
-            "ssid",
-            wifi_settings.hotspot_ssid,
-            # Always passed explicitly.  Omitting it does not give an open AP —
-            # nmcli then invents a random PSK, which strands the user at exactly
-            # the moment they need to join.  WifiSettings guarantees >= 8 chars.
-            "password",
-            wifi_settings.hotspot_password,
-        ]
-        proc = _run(args, timeout=30.0)
-        if proc.returncode != 0:
-            raise RuntimeError(f"Failed to start hotspot: {proc.stderr.strip()}")
-        log.info("Hotspot '%s' is up on %s.", wifi_settings.hotspot_ssid, self._iface)
+        """Build the AP profile from scratch, then bring it up.
+
+        Deliberately *not* ``nmcli dev wifi hotspot``.  That shortcut reuses any
+        existing connection named "Hotspot" rather than reapplying our settings,
+        and it leaves the security fields unset, so NetworkManager advertises
+        ``WPA-PSK WPA-PSK-SHA256``.  The SHA256 AKM is what the Pi's brcmfmac
+        firmware trips over in AP mode: the SSID beacons normally and clients
+        see it, but association is never answered — no handshake, no deauth,
+        nothing in the log.  Pinning key-mgmt/proto/pairwise/group and disabling
+        PMF (``pmf=1``) keeps the advertisement to plain WPA2-PSK/CCMP.
+
+        The band and channel are pinned too: with ``band`` unset NM is free to
+        pick, and 5 GHz AP mode is unreliable on this adapter.
+        """
+        psk = wifi_settings.hotspot_password
+        ssid = wifi_settings.hotspot_ssid
+
+        # Recreate rather than reuse: a profile left over from an older build
+        # (or from nmcli's own random-PSK default) would otherwise silently win.
+        _run(["nmcli", "connection", "delete", _HOTSPOT_CON_NAME], timeout=20.0)
+
+        add = _run(
+            [
+                "nmcli", "connection", "add",
+                "type", "wifi",
+                "ifname", self._iface,
+                "con-name", _HOTSPOT_CON_NAME,
+                # Never auto-raise the AP at boot: the supervisor decides when
+                # the box counts as offline.
+                "autoconnect", "no",
+                "ssid", ssid,
+                "802-11-wireless.mode", "ap",
+                "802-11-wireless.band", "bg",
+                "802-11-wireless.channel", "1",
+                # Power save on an AP interface makes the radio miss the
+                # association frames it is supposed to answer.
+                "802-11-wireless.powersave", "2",
+                "802-11-wireless-security.key-mgmt", "wpa-psk",
+                "802-11-wireless-security.proto", "rsn",
+                "802-11-wireless-security.pairwise", "ccmp",
+                "802-11-wireless-security.group", "ccmp",
+                "802-11-wireless-security.pmf", "1",  # 1 = disable
+                "802-11-wireless-security.psk", psk,
+                "ipv4.method", "shared",
+                "ipv6.method", "ignore",
+            ],
+            timeout=30.0,
+        )
+        if add.returncode != 0:
+            raise RuntimeError(f"Failed to create hotspot profile: {add.stderr.strip()}")
+
+        up = _run(
+            ["nmcli", "connection", "up", _HOTSPOT_CON_NAME], timeout=45.0
+        )
+        if up.returncode != 0:
+            raise RuntimeError(f"Failed to start hotspot: {up.stderr.strip()}")
+        log.info("Hotspot '%s' is up on %s.", ssid, self._iface)
 
     def stop_hotspot(self) -> None:
         proc = _run(["nmcli", "connection", "down", _HOTSPOT_CON_NAME], timeout=20.0)
