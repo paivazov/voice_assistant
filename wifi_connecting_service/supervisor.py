@@ -95,7 +95,11 @@ class Supervisor:
             log.error("Could not start hotspot: %s", exc)
             return
 
-        voice.speak(messages.offline_prompt(wifi_settings.hotspot_ssid))
+        voice.speak(
+            messages.offline_prompt(
+                wifi_settings.hotspot_ssid, wifi_settings.hotspot_password
+            )
+        )
 
         connected = threading.Event()
         app = create_app(self._backend, connected)

@@ -174,9 +174,12 @@ class NmcliBackend(NetworkBackend):
             self._iface,
             "ssid",
             wifi_settings.hotspot_ssid,
+            # Always passed explicitly.  Omitting it does not give an open AP —
+            # nmcli then invents a random PSK, which strands the user at exactly
+            # the moment they need to join.  WifiSettings guarantees >= 8 chars.
+            "password",
+            wifi_settings.hotspot_password,
         ]
-        if wifi_settings.hotspot_password:
-            args += ["password", wifi_settings.hotspot_password]
         proc = _run(args, timeout=30.0)
         if proc.returncode != 0:
             raise RuntimeError(f"Failed to start hotspot: {proc.stderr.strip()}")

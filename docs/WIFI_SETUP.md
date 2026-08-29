@@ -120,13 +120,26 @@ All keys use the `WIFI_` prefix and live in the same `.env` as the assistant.
 |---|---|---|
 | `WIFI_BACKEND` | `nmcli` | `nmcli` (Pi) or `mock` (laptop dev) |
 | `WIFI_HOTSPOT_SSID` | `VoiceBox-Setup` | SSID broadcast by the onboarding hotspot |
-| `WIFI_HOTSPOT_PASSWORD` | _(empty)_ | Hotspot password; empty = open network (≥8 chars if set) |
+| `WIFI_HOTSPOT_PASSWORD` | `voicebox123` | Hotspot password, spoken aloud in the prompt; ≥8 chars, never empty (see below) |
 | `WIFI_HOTSPOT_INTERFACE` | `wlan0` | Wireless interface for scan + hotspot |
 | `WIFI_GATEWAY_IP` | `10.42.0.1` | Captive-portal address (NetworkManager shared default) |
 | `WIFI_SERVER_PORT` | `80` | Web server port (80 needed for OS captive detection) |
 | `WIFI_CONNECTIVITY_CHECK_INTERVAL_S` | `10` | Seconds between connectivity checks |
 | `WIFI_CONNECT_TIMEOUT_S` | `45` | Max wait for one connection attempt |
 | `WIFI_OFFLINE_CONFIRM_S` | `45` | How long the box must read offline *continuously* before the hotspot goes up (see below). `0` = onboard on the first offline reading |
+
+### The hotspot password is never empty
+
+`nmcli dev wifi hotspot` has no way to raise an *open* access point — it always
+creates a WPA2 profile, and when the `password` argument is omitted it generates
+a random PSK and stores it in the NetworkManager profile. The AP then looks
+joinable but nobody knows the key, and the box is offline, so there is no
+network path left to go and read it. `WifiSettings` therefore rejects an empty
+or <8-character `WIFI_HOTSPOT_PASSWORD` at import, before the service can start.
+
+The password is spoken aloud (digit by digit) in the offline prompt, so it must
+stay something a user can hear and type. If you change it, the box announces the
+new one on its next onboarding.
 
 ---
 
@@ -196,6 +209,8 @@ uv run pytest
 | `nmcli not found` | Not on NetworkManager. Use Bookworm, or set `WIFI_BACKEND=mock` for dev. |
 | Permission denied binding port 80 | Service must run as root (the provided systemd unit does). |
 | "Невірний пароль" on a correct password | nmcli verifies internet after associating; a router with no WAN can read as `bad_password`/`no_internet`. Check the uplink. |
+| `VoiceBox-Setup` asks for a password you don't know | A box deployed before the password default existed is running a random nmcli-generated PSK. Read it from the console with `sudo nmcli dev wifi show-password`, then update `.env` and restart the service so the key is fixed and spoken. |
+| Service exits at startup with `WIFI_HOTSPOT_PASSWORD must be at least 8 characters` | Working as designed — set a real password rather than clearing the key. |
 | Hotspot won't start | Another process holds `wlan0`, or the adapter can't AP+STA at once. Check `nmcli dev status`, and `sudo iw list` for `* AP` under supported interface modes. |
 | Hotspot comes up on every boot | `WIFI_OFFLINE_CONFIRM_S=0`, or the box genuinely takes >45 s to associate. Raise the value; check the NM timeline with `journalctl -b -u NetworkManager`. |
 | Hotspot comes up and you lose SSH | Working as designed — the box thinks it is offline. Join `VoiceBox-Setup` and complete the form, or get physical access. Confirm the saved profile has `AUTOCONNECT=yes` (`nmcli -t -f NAME,AUTOCONNECT connection show`) so it rejoins after teardown. |

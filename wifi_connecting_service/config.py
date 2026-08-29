@@ -15,7 +15,7 @@ Usage
 
 from __future__ import annotations
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -43,10 +43,14 @@ class WifiSettings(BaseSettings):
         description="SSID broadcast by the onboarding hotspot.",
     )
     hotspot_password: str = Field(
-        default="",
+        default="voicebox123",
         description=(
-            "Hotspot password.  Leave empty for an open network (easiest to "
-            "join); if set, must be at least 8 characters (WPA requirement)."
+            "Hotspot password, spoken aloud in the onboarding prompt.  Must be "
+            "at least 8 characters (WPA requirement).  Do NOT leave this empty: "
+            "`nmcli dev wifi hotspot` cannot create an open AP, so with no "
+            "password it generates a random PSK that only exists in the "
+            "NetworkManager profile — nobody can join without console access to "
+            "the box (`nmcli dev wifi show-password`)."
         ),
     )
     hotspot_interface: str = Field(
@@ -93,6 +97,23 @@ class WifiSettings(BaseSettings):
             "the old behaviour of onboarding on the first offline reading."
         ),
     )
+
+    @field_validator("hotspot_password")
+    @classmethod
+    def _check_hotspot_password(cls, value: str) -> str:
+        """Reject a PSK nmcli would refuse, or an empty one it would randomise.
+
+        Both failures only show up when the box is already offline and raising
+        its hotspot — the worst moment to discover them, since the box is then
+        unreachable over the network.  Fail at import instead.
+        """
+        if len(value) < 8:
+            raise ValueError(
+                "WIFI_HOTSPOT_PASSWORD must be at least 8 characters (WPA "
+                "requirement).  An empty value does not produce an open "
+                "network: nmcli generates a random PSK nobody can guess."
+            )
+        return value
 
 
 # Singleton — import this everywhere instead of instantiating WifiSettings.
