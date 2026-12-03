@@ -1,0 +1,1 @@
+"""Voice Assistant – modular voice assistant (Phase 1+)."""

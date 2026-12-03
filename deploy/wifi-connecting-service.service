@@ -1,0 +1,49 @@
+# systemd unit for the Wi-Fi onboarding service.
+#
+# Install on the Raspberry Pi:
+#   sudo cp deploy/wifi-connecting-service.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now wifi-connecting-service
+#
+# Runs as root: needs nmcli (NetworkManager), the dnsmasq drop-in, and to bind
+# port 80 for captive-portal auto-detection.  Adjust WorkingDirectory / paths
+# to match where the repo is checked out and where the uv venv lives.
+#
+# Runs alongside voice-assistant.service, not before it: this unit owns the
+# speaker only while the box is offline, and the assistant's startup gate
+# (voice_assistant/startup.py) keeps it silent for exactly that window.  See
+# docs/STARTUP.md.
+
+[Unit]
+Description=VoiceBox Wi-Fi onboarding (captive portal)
+After=NetworkManager.service
+Wants=NetworkManager.service
+Before=voice-assistant.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/home/pi/voice_assistant
+
+# Audio: PipeWire runs in the *desktop user's* session and owns the sound
+# device; ALSA's "default" PCM routes through it.  This unit runs as root,
+# which has no session of its own, so "default" falls through to the raw hw
+# device and aplay dies with:
+#     pcm_dmix.c: unable to initialize slave
+#     aplay: audio open error: Invalid argument
+# — the spoken offline prompt is then silently lost, which is exactly when the
+# user most needs to hear it.  Point the process at the desktop user's session
+# instead (root may open another user's socket).  1000 is the first non-system
+# account created by Raspberry Pi Imager; change it if yours differs.
+#
+# Requires that session to exist at boot with nobody logged in:
+#     sudo loginctl enable-linger <desktop-user>
+Environment=AUDIO_UID=1000
+ExecStart=/bin/sh -c 'export XDG_RUNTIME_DIR="/run/user/$AUDIO_UID"; \
+    export PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"; \
+    exec /home/pi/voice_assistant/.venv/bin/python -m wifi_connecting_service'
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

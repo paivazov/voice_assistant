@@ -1,0 +1,35 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+.python-version
+
+# Environment / secrets — never commit these
+.env
+*.env.local
+
+# Audio artefacts
+audio.wav
+/tmp/voice_assistant_tts_*.wav
+/tmp/voice_assistant_tts_*.mp3
+/tmp/voice_assistant.mp3
+/tmp/piper_out.wav
+/tmp/gtts_out.mp3
+
+# Piper voice models (large binaries — store separately / download on device)
+voices/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# macOS
+.DS_Store

@@ -17,6 +17,10 @@ local Piper TTS — keeping the Pi CPU load low and end-to-end latency around 2�
 For development on a laptop, both STT and LLM can run fully locally (faster-whisper
 + Ollama) with no cloud required.
 
+A separate **Wi-Fi onboarding service** lets a customer connect a headless box to
+their home router from a phone or laptop — no screen or keyboard needed. See
+[`docs/WIFI_SETUP.md`](docs/WIFI_SETUP.md).
+
 ---
 
 ## Demo
@@ -108,18 +112,12 @@ cp .env.example .env
 # Edit .env — set CLOUD_URL, API_TOKEN, PIPER_MODEL
 ```
 
-### DigitalOcean GPU droplet (cloud gateway)
+### Cloud backend (DigitalOcean GPU droplet)
 
-See [`docs/DEPLOY_LLM.md`](docs/DEPLOY_LLM.md) for the full server setup:
-Ollama, faster-whisper, FastAPI gateway, TLS via Caddy, and systemd units.
-
-```bash
-# Quick start (no TLS, for testing)
-cd gateway
-pip install -r requirements.txt
-export API_TOKEN=dev-token-change-me
-uvicorn app:app --host 127.0.0.1 --port 8080
-```
+The backend service lives in the separate
+[`voice_assistant_backend_service`](../voice_assistant_backend_service) project.
+See its `docs/DEPLOY.md` for the full setup: Ollama, faster-whisper, FastAPI,
+TLS via Caddy, and systemd units.
 
 ---
 
@@ -168,6 +166,10 @@ VAD_AGGRESSIVENESS=2
 | `SILENCE_HANGOVER_MS` | `700` | Non-speech ms before utterance ends |
 | `MAX_UTTERANCE_S` | `15` | Hard cap on utterance length |
 | `HISTORY_MAX_CHARS` | `8000` | Conversation history budget (chars) |
+| `STARTUP_GREETING` | `Привіт! Про що поговоримо?` | Spoken when the assistant is ready; empty = silent |
+| `STARTUP_WAIT_FOR_NETWORK` | `true` | Block at boot until the box is online |
+| `STARTUP_NETWORK_TIMEOUT_S` | `0` | Give up waiting after N s (`0` = never) |
+| `STARTUP_PROBE_INTERVAL_S` | `5` | Seconds between connectivity probes |
 
 ---
 
@@ -201,32 +203,57 @@ Press **Ctrl-C** to stop.
 
 ## Autostart on Raspberry Pi
 
-```bash
-sudo nano /etc/systemd/system/voice_assistant.service
-```
-
-```ini
-[Unit]
-Description=Voice Assistant
-After=network-online.target sound.target
-Wants=network-online.target
-
-[Service]
-User=pi
-WorkingDirectory=/home/pi/voice_assistant
-ExecStart=/home/pi/.local/bin/uv run python -m voice_assistant
-Restart=on-failure
-RestartSec=3
-
-[Install]
-WantedBy=multi-user.target
-```
+Both systemd units ship in `deploy/`:
 
 ```bash
+cd /home/pi/voice_assistant
+sudo cp deploy/voice-assistant.service deploy/wifi-connecting-service.service \
+        /etc/systemd/system/
+
+# The units ship with User=pi and /home/pi/voice_assistant paths — fix them if
+# your checkout lives elsewhere:
+sudo sed -i 's#/home/pi/voice_assistant#'"$PWD"'#g' \
+    /etc/systemd/system/voice-assistant.service \
+    /etc/systemd/system/wifi-connecting-service.service
+sudo sed -i "s/^User=pi$/User=$USER/" /etc/systemd/system/voice-assistant.service
+
+# Audio runs through the user session's PipeWire, which must exist at boot
+# with nobody logged in:
+sudo loginctl enable-linger "$USER"
+
 sudo systemctl daemon-reload
-sudo systemctl enable --now voice_assistant
-journalctl -u voice_assistant -f   # live logs
+sudo systemctl enable --now wifi-connecting-service voice-assistant
+journalctl -u voice-assistant -u wifi-connecting-service -f   # live logs
 ```
+
+On boot the assistant runs a **startup gate**: it waits silently until the box
+is online — letting the Wi-Fi onboarding service raise its hotspot and talk the
+user through setup over the same speaker — then speaks
+*"Привіт! Про що поговоримо?"* and starts listening.
+
+Because of that gate the unit orders on `network.target`, **not** the usual
+`network-online.target` (a box that has never been onboarded never reaches it).
+Full sequence, config keys, and log samples:
+[`docs/STARTUP.md`](docs/STARTUP.md).
+
+---
+
+## Wi-Fi onboarding (headless setup)
+
+If the box boots without internet, the **Wi-Fi onboarding service** raises its
+own hotspot, speaks a Ukrainian prompt, and serves a captive-portal web form so
+the user can join their home network from a phone — then it tears the hotspot
+down and the assistant starts. It runs in the same virtualenv:
+
+```bash
+uv sync --extra wifi --extra pi        # fastapi/uvicorn/jinja2 + Piper
+# UI preview on a laptop (no Pi hardware needed):
+WIFI_BACKEND=mock WIFI_SERVER_PORT=8080 \
+  uv run python -m wifi_connecting_service --server-only   # → http://127.0.0.1:8080
+```
+
+Full install (systemd unit + captive-portal DNS drop-in) is in
+[`docs/WIFI_SETUP.md`](docs/WIFI_SETUP.md).
 
 ---
 
@@ -243,6 +270,7 @@ journalctl -u voice_assistant -f   # live logs
 | 401 from cloud | `API_TOKEN` mismatch — verify it matches the server's `API_TOKEN` |
 | Choppy / no speech output | On Linux, ensure `mpg123` (`sudo apt install mpg123`) or `ffmpeg` is installed |
 | Long pause before first word | SSE streaming is working but TTS is slow — try a lighter Piper voice (`-medium`) |
+| No greeting, log says "still offline" | The boot gate is waiting for the Wi-Fi service — see [`docs/STARTUP.md`](docs/STARTUP.md) |
 
 ---
 
@@ -268,16 +296,27 @@ voice_assistant/        ← Python package (the assistant client)
     piper.py            ← PiperTTS (offline, [pi] extra)
     gtts.py             ← GttsTTS (online fallback)
   assistant.py          ← orchestrator: state machine + sentence assembler
+  startup.py            ← boot gate: wait for network, then greet
   __main__.py           ← dependency wiring, entrypoint
 
-gateway/                ← FastAPI service for the DigitalOcean GPU droplet
-  app.py                ← /transcribe, /chat (SSE), /healthz
-  requirements.txt
+wifi_connecting_service/  ← Wi-Fi onboarding service (captive portal)
+  supervisor.py         ← connectivity monitor + onboarding lifecycle
+  server.py             ← FastAPI app + captive-portal routes
+  network/              ← NetworkBackend ABC; nmcli (Pi) + mock (dev)
+  templates/, static/   ← the web form
+  __main__.py           ← entrypoint (--server-only for UI dev)
+
+deploy/
+  voice-assistant.service         ← systemd unit for the assistant
+  wifi-connecting-service.service ← systemd unit for the onboarding service
+  nm-dnsmasq-redirect.conf        ← captive-portal DNS-hijack drop-in
 
 docs/
   ARCHITECTURE.md       ← deep-dive for contributors
-  DEPLOY_LLM.md         ← cloud gateway setup guide
   RASPBERRY_PI.md       ← Pi 4 setup guide
+  STARTUP.md            ← boot sequence: network gate + greeting
+  CONNECTING_TO_PI.md   ← SSH access to the sandbox Pi
+  WIFI_SETUP.md         ← Wi-Fi onboarding service guide
   ROADMAP.md            ← phased development plan
   IMPROVEMENT_PLAN.md   ← design decisions and patterns
 ```
